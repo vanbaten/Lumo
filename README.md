@@ -1,34 +1,33 @@
 # lumo
 
-Hulpprogramma's voor Lumo: kleine tools die het werken met Lumo op het lokale
-bestandssysteem ondersteunen.
+Utility programs for Lumo: small tools that support working with Lumo on the
+local file system.
 
 ## Tools/Filesystem (`fs`)
 
-`fs` is een console-tool die base64-gecodeerde gegevens naar bestanden
-wegschrijft. Lumo kan er elk bestandstype zonder ontsnappingsproblemen mee
-schrijven: de inhoud wordt in het geheugen als base64 gebouwd en door `fs`
-gedecodeerd op schijf gezet.
+`fs` is a console tool that writes base64-encoded data to files. It lets Lumo
+write any file type without escaping problems: the content is built in memory
+as base64, and `fs` decodes it onto disk.
 
 ### Parameters
 
-| Parameter | Functie |
+| Parameter | Purpose |
 |-----------|---------|
-| `-f <bestand>` | Doelbestand, met optionele submappen ten opzichte van de locatie van `fs.exe`. Rooted paden en escapades boven de map van de exe worden geweigerd. |
-| `-d <base64>` | Decodeer de base64-data en schrijf hem in een keer naar het bestand. |
-| `-p <base64-chunk>` | Plak een base64-chunk (veelvoud van 4 tekens) in het stagingbestand `<bestand>.part`; voor data die niet op één commandoregel past (cmd-limiet circa 8191 tekens). |
-| `-c` | Commit: decodeer het stagingbestand, schrijf het resultaat naar het doelbestand en verwijder het stagingbestand. |
-| `-r` | Reset: verwijder het stagingbestand zodat je opnieuw kunt beginnen. |
-| `-x` | Verwijder het bestand. Standaard gaat het naar de Windows-prullenbak. |
-| `-b` | Optionele vlag bij `-c` en `-x`: volg eerst de Gandalf-backupcyclus (backup in de submap `backup` met postfix `jjjj-mm-dd_uumm`, maximaal 3 oudere versies, oudste eraan) en verwijder bij `-x -b` daarna het bestand definitief. |
+| `-f <file>` | Target file, optionally with subfolders relative to the location of `fs.exe`. Rooted paths and escapes above the exe's folder are rejected. |
+| `-d <base64>` | Decode the base64 data and write it to the file in one shot. |
+| `-p <base64-chunk>` | Append a base64 chunk (a multiple of 4 characters) to the staging file `<file>.part`; for data that does not fit on a single command line (cmd limit of roughly 8191 characters). |
+| `-c` | Commit: decode the staging file, write the result to the target file and remove the staging file. |
+| `-r` | Reset: remove the staging file so you can start over. |
+| `-x` | Delete the file. By default it goes to the Windows recycle bin. |
+| `-b` | Optional flag with `-c` and `-x`: first follow the Gandalf backup cycle (backup in the `backup` subfolder with postfix `yyyy-MM-dd_HHmm`, at most 3 older versions, oldest removed first), then permanently delete the file with `-x -b`. |
 
-Elke schrijfactie wordt geverifieerd: het bestand op schijf moet exact net
-zoveel bytes bevatten als er gedecodeerd zijn; anders volgt een foutmelding.
+Every write is verified: the file on disk must contain exactly as many bytes
+as were decoded; otherwise an error is reported.
 
-### Bouwen
+### Building
 
 ```
 dotnet publish Filesystem -c Release /p:PublishProfile=FolderProfile
 ```
 
-Levert een self-contained single-file `fs.exe` voor win-x64 (dotnet 10).
+Produces a self-contained single-file `fs.exe` for win-x64 (dotnet 10).
