@@ -341,10 +341,10 @@ public static class Program
         op.hwnd = IntPtr.Zero;
         op.wFunc = FO_DELETE;
 
-        // SHFileOperation expects a double NUL-terminated path. PadRight
-        // pads with NUL characters (the default padding char), so the
-        // terminating double-NUL is appended without escape sequences.
-        op.pFrom = fullPath.PadRight(fullPath.Length + 2);
+        // SHFileOperation expects a double NUL-terminated path. Build the
+        // terminator with (char)0 casts so no literal NUL ever appears in
+        // the source (literal NULs break JSON serialization on push).
+        op.pFrom = fullPath + (char)0 + (char)0;
 
         op.fFlags = (ushort)(FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT);
         int result = SHFileOperationW(ref op);
