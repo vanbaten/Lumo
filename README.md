@@ -34,3 +34,20 @@ dotnet publish Filesystem -c Release /p:PublishProfile=FolderProfile
 ```
 
 Produces a self-contained single-file `fs.exe` for win-x64 (dotnet 10).
+
+### Testing
+
+The core logic of `fs` is covered by unit tests in `Tools/Filesystem.Tests`
+(xUnit). The testable internals (`DecodeBase64`, `ValidateChunk`,
+`WriteVerified`, `MakeBackup`) are exposed to the test project via
+`InternalsVisibleTo`.
+
+```
+dotnet test Tools/Filesystem.Tests
+```
+
+Run the tests before merging any change to `Program.cs`; existing behaviour
+(base64 handling, chunk validation, atomic writes with size verification, the
+Gandalf backup cycle) is asserted there. Note that `-x` without `-b` uses the
+Windows recycle bin and is not covered by automated tests.
+

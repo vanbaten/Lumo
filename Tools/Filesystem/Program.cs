@@ -355,7 +355,7 @@ public static class Program
     }
 
     /// <summary>Decodes base64 text, reporting which input was invalid.</summary>
-    private static byte[] DecodeBase64(string text, string sourceLabel)
+    internal static byte[] DecodeBase64(string text, string sourceLabel)
     {
         try
         {
@@ -368,7 +368,7 @@ public static class Program
     }
 
     /// <summary>Checks that a chunk keeps the staging file a valid base64 stream.</summary>
-    private static void ValidateChunk(string chunk)
+    internal static void ValidateChunk(string chunk)
     {
         if (chunk.Length == 0 || chunk.Length % 4 != 0)
         {
@@ -394,7 +394,7 @@ public static class Program
     /// there, then moved into place. Uses the Gandalf backup cycle when
     /// requested, before the target is replaced.
     /// </summary>
-    private static void WriteVerified(string fullPath, byte[] data, bool makeBackup)
+    internal static void WriteVerified(string fullPath, byte[] data, bool makeBackup)
     {
         FileInfo targetFile = new(fullPath);
         DirectoryInfo targetDir = targetFile.Directory!;
@@ -450,7 +450,7 @@ public static class Program
     /// name (which contains the timestamp), so the cycle is deterministic
     /// regardless of file-system timestamps.
     /// </summary>
-    private static void MakeBackup(FileInfo targetFile)
+    internal static void MakeBackup(FileInfo targetFile)
     {
         DirectoryInfo targetDir = targetFile.Directory!;
         DirectoryInfo backupDir = targetDir.CreateSubdirectory("backup");

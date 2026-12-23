@@ -11,4 +11,7 @@
   <ItemGroup>
     <Compile Remove="backup\**" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Filesystem.Tests" />
+  </ItemGroup>
 </Project>
