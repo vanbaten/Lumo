@@ -4,7 +4,7 @@ namespace Filesystem;
 /// Console tool for writing base64-encoded data to files.
 ///
 /// Usage:
-///   fs -f <filename> -d <base64-data>
+///   fs -f <filename> -d <base64-data> [-b] [-n]
 ///       Write the decoded base64-data to the file in one shot.
 ///
 ///   fs -f <filename> -p <base64-chunk>
@@ -14,33 +14,41 @@ namespace Filesystem;
 ///       of 4 characters; all chunks together must form exactly one
 ///       valid base64 string.
 ///
-///   fs -f <filename> -c [-b]
-///       Commit:
+///   fs -f <filename> -c [-b] [-n]
+///       Commit: decode the staging file, write the result to the
+///       target file (with the Gandalf backup cycle) and remove the
+///       staging file.
 ///
 ///   fs -f <filename> -r
 ///       Reset: remove the staging file so you can start over.
 ///
-///   fs -f <filename> -x [-b]
+///   fs -f <filename> -x [-b] [-n]
 ///       Delete: remove the file. Without -b it goes to the Windows
 ///       recycle bin; with -b a Gandalf backup is made first and the
 ///       file is deleted permanently.
-///       Commit: decode the staging file, write the result to the
-///       target file (with the Gandalf backup cycle) and remove the
-///       staging file.
 ///
 /// -f : filename, optionally with subfolders relative to the location
 ///      of the executable. Subfolders above the executable location
 ///      are rejected for security reasons.
 ///
-/// With -b the tool follows the Gandalf backup strategy:
+/// -b : optional Gandalf backup. Valid with -d, -c and -x.
+///      With -b the tool follows the Gandalf backup strategy:
 ///   1. Older versions of a file are kept in a subfolder named "backup"
 ///      next to the file being written.
 ///   2. A backup is a copy of the previous version, made BEFORE the
-///      original is overwritten.
+///      original is overwritten or deleted.
 ///   3. Each backup gets the name of the original with a timestamp
 ///      postfix yyyy-MM-dd_HHmm placed before the file extension.
 ///   4. At most 3 older versions are kept per file; the oldest one is
 ///      removed as soon as a new backup is added.
+///
+/// -n : dry-run. Valid with -d, -c and -x. Reports what would happen
+///      (bytes to write, backup that would be made, delete mode)
+///      without writing, backing up or deleting anything.
+///
+/// Writes are atomic: the payload is first written to a temporary
+/// file <filename>.tmp and verified there, then moved into place, so
+/// a crash can never leave a half-written target file.
 /// </summary>
 public static class Program
 {
@@ -55,6 +63,7 @@ public static class Program
         bool reset = false;
         bool delete = false;
         bool makeBackup = false;
+        bool dryRun = false;
 
         for (int i = 0; i < args.Length; i++)
         {
@@ -103,6 +112,10 @@ public static class Program
                     makeBackup = true;
                     break;
 
+                case "-n":
+                    dryRun = true;
+                    break;
+
                 default:
                     Console.Error.WriteLine($"Error: unknown parameter '{args[i]}'.");
                     PrintUsage();
@@ -122,9 +135,16 @@ public static class Program
             return 1;
         }
 
+        // Dry-run has no meaning for staging and reset.
+        if (dryRun && (chunkData is not null || reset))
+        {
+            Console.Error.WriteLine("Error: -n is only valid with -d, -c and -x.");
+            return 1;
+        }
+
         try
         {
-            return Run(fileName, base64Data, chunkData, commit, makeBackup, reset, delete);
+            return Run(fileName, base64Data, chunkData, commit, makeBackup, reset, delete, dryRun);
         }
         catch (Exception ex)
         {
@@ -136,15 +156,17 @@ public static class Program
     private static void PrintUsage()
     {
         Console.Error.WriteLine("Usage:");
-        Console.Error.WriteLine("  fs -f <filename> -d <base64-data>    write file in one shot");
-        Console.Error.WriteLine("  fs -f <filename> -p <base64-chunk>   append chunk to staging file");
-        Console.Error.WriteLine("  fs -f <filename> -c                  commit staging file to target");
-        Console.Error.WriteLine("  -b                                    optional Gandalf backup");
-        Console.Error.WriteLine("  fs -f <filename> -r                  reset (remove) staging file");
-        Console.Error.WriteLine("  fs -f <filename> -x [-b]              delete file (recycle bin; with -b backup first)");
+        Console.Error.WriteLine("  fs -f <filename> -d <base64-data> [-b] [-n]   write file in one shot");
+        Console.Error.WriteLine("  fs -f <filename> -p <base64-chunk>            append chunk to staging file");
+        Console.Error.WriteLine("  fs -f <filename> -c [-b] [-n]                 commit staging file to target");
+        Console.Error.WriteLine("  -b                                            optional Gandalf backup (with -d, -c, -x)");
+        Console.Error.WriteLine("  -n                                            dry-run: report without acting (with -d, -c, -x)");
+        Console.Error.WriteLine("  fs -f <filename> -r                           reset (remove) staging file");
+        Console.Error.WriteLine("  fs -f <filename> -x [-b] [-n]                 delete file (recycle bin; with -b backup first)");
     }
 
-    private static int Run(string fileName, string? base64Data, string? chunkData, bool commit, bool makeBackup, bool reset, bool delete)
+    private static int Run(string fileName, string? base64Data, string? chunkData, bool commit,
+                           bool makeBackup, bool reset, bool delete, bool dryRun)
     {
         // The base directory is the folder the console itself lives in.
         DirectoryInfo baseDir = new(AppContext.BaseDirectory);
@@ -170,9 +192,16 @@ public static class Program
 
         Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
 
-    if (base64Data is not null)
+        if (base64Data is not null)
         {
             byte[] data = DecodeBase64(base64Data, "-d");
+
+            if (dryRun)
+            {
+                ReportDryRun(fullPath, data.Length, makeBackup, delete: false);
+                return 0;
+            }
+
             WriteVerified(fullPath, data, makeBackup);
             Console.WriteLine($"OK: wrote {data.Length} bytes.");
             return 0;
@@ -184,6 +213,12 @@ public static class Program
             {
                 Console.Error.WriteLine("Error: file to delete does not exist: " + fileName);
                 return 1;
+            }
+
+            if (dryRun)
+            {
+                ReportDryRun(fullPath, dataLength: null, makeBackup, delete: true);
+                return 0;
             }
 
             if (makeBackup)
@@ -233,12 +268,50 @@ public static class Program
         }
 
         string staged = File.ReadAllText(stagingPath);
-        byte[] payload = DecodeBase64(staged, "staging file");
+
+        byte[] payload;
+        try
+        {
+            payload = DecodeBase64(staged, "staging file");
+        }
+        catch
+        {
+            // The staging file is left untouched so the caller can
+            // inspect it; -r empties it for a fresh start.
+            Console.Error.WriteLine("Hint: the staging file is intact; use -r to reset it and start over.");
+            throw;
+        }
+
+        if (dryRun)
+        {
+            ReportDryRun(fullPath, payload.Length, makeBackup, delete: false);
+            return 0;
+        }
 
         WriteVerified(fullPath, payload, makeBackup);
         File.Delete(stagingPath);
         Console.WriteLine($"OK: wrote {payload.Length} bytes (staging removed).");
         return 0;
+    }
+
+    /// <summary>Reports what an action would do without performing it.</summary>
+    private static void ReportDryRun(string fullPath, long? dataLength, bool makeBackup, bool delete)
+    {
+        Console.WriteLine($"Dry-run: target {fullPath}");
+
+        if (delete)
+        {
+            Console.WriteLine(makeBackup
+                ? "Dry-run: a Gandalf backup would be made first, then the file would be deleted permanently."
+                : "Dry-run: the file would be moved to the Windows recycle bin.");
+        }
+        else if (dataLength is long length)
+        {
+            string backupNote = new FileInfo(fullPath).Exists && makeBackup
+                ? " (previous version would be backed up in the backup subfolder first)"
+                : "";
+            Console.WriteLine($"Dry-run: {length} bytes would be written{backupNote}.");
+        }
     }
 
     private const uint FO_DELETE = 3;
@@ -267,7 +340,12 @@ public static class Program
         SHFILEOPSTRUCTW op = default;
         op.hwnd = IntPtr.Zero;
         op.wFunc = FO_DELETE;
-        op.pFrom = fullPath + "\0" + "\0";
+
+        // SHFileOperation expects a double NUL-terminated path. PadRight
+        // pads with NUL characters (the default padding char), so the
+        // terminating double-NUL is appended without escape sequences.
+        op.pFrom = fullPath.PadRight(fullPath.Length + 2);
+
         op.fFlags = (ushort)(FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT);
         int result = SHFileOperationW(ref op);
         if (result != 0)
@@ -311,7 +389,11 @@ public static class Program
         }
     }
 
-    /// <summary>Writes the payload with the Gandalf backup cycle and verifies the size.</summary>
+    /// <summary>
+    /// Writes the payload atomically: first to a temporary file, verified
+    /// there, then moved into place. Uses the Gandalf backup cycle when
+    /// requested, before the target is replaced.
+    /// </summary>
     private static void WriteVerified(string fullPath, byte[] data, bool makeBackup)
     {
         FileInfo targetFile = new(fullPath);
@@ -327,22 +409,46 @@ public static class Program
             MakeBackup(targetFile);
         }
 
-        File.WriteAllBytes(fullPath, data);
+        string tempPath = fullPath + ".tmp";
 
-        // Verification: refuse silent data loss. The file on disk must
-        // be exactly as many bytes as we decoded.
-        FileInfo written = new(fullPath);
-        if (written.Length != data.Length)
+        try
         {
-            throw new InvalidOperationException(
-                $"verification failed, wrote {written.Length} bytes but expected {data.Length}.");
+            File.WriteAllBytes(tempPath, data);
+
+            // Verification: refuse silent data loss. The temporary file
+            // must be exactly as many bytes as we decoded.
+            FileInfo written = new(tempPath);
+            if (written.Length != data.Length)
+            {
+                throw new InvalidOperationException(
+                    $"verification failed, wrote {written.Length} bytes but expected {data.Length}.");
+            }
+
+            if (targetFile.Exists)
+            {
+                File.Replace(tempPath, fullPath, destinationBackupFileName: null);
+            }
+            else
+            {
+                File.Move(tempPath, fullPath);
+            }
+        }
+        finally
+        {
+            // A failed write must never leave a stray temporary file.
+            if (File.Exists(tempPath))
+            {
+                File.Delete(tempPath);
+            }
         }
     }
 
     /// <summary>
     /// Copies the current version of the file to the backup folder with a
     /// timestamp postfix, keeps at most MaxBackups versions and removes
-    /// the oldest backup when the limit is exceeded.
+    /// the oldest backup when the limit is exceeded. Ordering is by file
+    /// name (which contains the timestamp), so the cycle is deterministic
+    /// regardless of file-system timestamps.
     /// </summary>
     private static void MakeBackup(FileInfo targetFile)
     {
@@ -370,16 +476,19 @@ public static class Program
         targetFile.CopyTo(backupPath, overwrite: false);
 
         // Keep at most MaxBackups older versions; remove the oldest ones.
+        // The timestamp lives in the file name, so sorting by name (newest
+        // first) is deterministic; the collision suffix _2 sorts after its
+        // base name, keeping the ordering correct.
         List<FileInfo> backups = backupDir
             .EnumerateFiles($"{nameWithoutExt}_*{ext}")
-            .OrderBy(f => f.LastWriteTime)
+            .OrderByDescending(f => f.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
         while (backups.Count > MaxBackups)
         {
-            FileInfo oldest = backups[0];
+            FileInfo oldest = backups[^1];
             oldest.Delete();
-            backups.RemoveAt(0);
+            backups.RemoveAt(backups.Count - 1);
         }
     }
 }
