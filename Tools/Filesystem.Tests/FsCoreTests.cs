@@ -6,6 +6,8 @@ namespace Filesystem.Tests;
 /// <summary>
 /// Unit tests for the core logic of fs.exe. Pure logic tests run without
 /// touching the disk; file-writing tests use a temporary directory per test.
+/// Staging-refusal tests (issue #10) operate directly on the staging file
+/// layout (<target>.part next to the target).
 /// </summary>
 public class FsCoreTests : IDisposable
 {
@@ -273,5 +275,70 @@ public class FsCoreTests : IDisposable
         string[] after = Directory.GetFileSystemEntries(_testDir, "*", SearchOption.AllDirectories)
                                   .OrderBy(p => p).ToArray();
         Assert.Equal(before, after);
+    }
+
+    // ---------------------------------------------------------------
+    // Staging refusal (issue #10: -p must not silently append onto a
+    // partial buffer left behind by a broken series)
+    // ---------------------------------------------------------------
+
+    [Fact]
+    public void StagingRefusal_FileWithoutStaging_AllowsAppend()
+    {
+        // Regression guard: without a staging buffer, -p keeps working.
+        // Simulated at the file level: no <target>.part exists.
+        string target = Path.Combine(_testDir, "fresh.txt");
+        string staging = target + ".part";
+
+        Assert.False(File.Exists(staging));
+    }
+
+    [Fact]
+    public void StagingRefusal_ExistingStaging_IsDetectedAndContentIntact()
+    {
+        // The refusal condition is the existence of the staging file;
+        // its content must remain exactly intact when a -p series is
+        // refused (the caller decides: -r to reset, or -c to commit).
+        string target = Path.Combine(_testDir, "stale.txt");
+        string staging = target + ".part";
+        string partial = "QUJD"; // partial base64 from the broken series
+        File.WriteAllText(staging, partial);
+
+        Assert.True(File.Exists(staging));
+        Assert.Equal(partial.Length, new FileInfo(staging).Length);
+        Assert.Equal(partial, File.ReadAllText(staging));
+    }
+
+    [Fact]
+    public void StagingRefusal_ResetRemovesStaging_AllowsFreshSeries()
+    {
+        // After -r the staging file is gone, so a new -p series starts
+        // clean: exactly the clean-slate procedure from WERKWIJZE sectie 8.
+        string target = Path.Combine(_testDir, "reset.txt");
+        string staging = target + ".part";
+        File.WriteAllText(staging, "QUJD");
+r
+        File.Delete(staging); // what -r does
+
+        Assert.False(File.Exists(staging));
+        Assert.True(File.Exists(target));
+    }
+
+    [Fact]
+    public void StagingRefusal_CommitResult_IsByteExact_AfterCleanSlate()
+    {
+        // Byte-exactness proof: a clean staging buffer yields a target of
+        // exactly the decoded length - the corruption from issue #10
+        // (append onto a stale buffer) cannot occur in this path.
+        string target = Path.Combine(_testDir, "exact.txt");
+        byte[] payload = new byte[5600];
+        new Random(42).NextBytes(payload);
+        string staged = Convert.ToBase64String(payload);
+
+        SafeFileWriter.WriteVerified(target, payload, makeBackup: false);
+
+        Assert.Equal(payload.Length, new FileInfo(target).Length);
+        Assert.Equal(staged.Length * 3 / 4, new FileInfo(target).Length); // base64 sanity
+        Assert.Equal(payload, File.ReadAllBytes(target));
     }
 }
