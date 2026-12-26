@@ -6,6 +6,9 @@ namespace Filesystem;
 /// Usage:
 ///   fs -f <filename> -d <base64-data> [-b] [-n]
 ///       Write the decoded base64-data to the file in one shot.
+///       Payloads above 30000 characters are refused with a pointer to
+///       the -p/-c chunking route (issue #11); the underlying Windows
+///       command line fails around 32k anyway, before fs.exe starts.
 ///
 ///   fs -f <filename> -p <base64-chunk>
 ///       Append a base64 chunk to the staging file <filename>.part.
@@ -171,6 +174,16 @@ public static class Program
             return 1;
         }
 
+        // An oversized -d payload is refused with an actionable message
+        // (issue #11): the Windows command line fails around 32k with an
+        // opaque WinError 206 BEFORE fs.exe starts, so payloads near that
+        // ceiling must not be encouraged; the -p/-c route is the answer.
+        if (base64Data is not null && CommandLimits.ExceedsDPayloadLimit(base64Data))
+        {
+            Console.Error.WriteLine("Error: " + CommandLimits.DPayloadLimitMessage(base64Data));
+            return 1;
+        }
+
         try
         {
             return Run(fileName, base64Data, chunkData, commit, makeBackup, reset, delete, dryRun, status);
@@ -199,14 +212,14 @@ public static class Program
     private static int Run(string fileName, string? base64Data, string? chunkData, bool commit,
                            bool makeBackup, bool reset, bool delete, bool dryRun, bool status)
     {
-        // Resolution and containment validation live in TargetPathResolver
+        // Resolution and containment validation live in TargetPathResolver
         // (issue #9): relative names resolve against the exe's own folder,
         // absolute paths are taken as-is; both must stay below the exe's
         // own root. Anything outside raises, caught by Main -> exit 1.
         string fullPath = TargetPathResolver.Resolve(fileName);
 
         Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
-
+
         if (status)
         {
             ReportBackupStatus(fullPath);
