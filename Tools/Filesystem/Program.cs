@@ -26,6 +26,11 @@ namespace Filesystem;
 ///       Delete: move the file to the Windows recycle bin.
 ///       Combining -x with -b is rejected.
 ///
+///   fs -f <filename> -s
+///       Status: report the Gandalf backup situation for the file
+///       (how many backups, their names) without changing anything.
+///       Same output as -n -b but always permitted.
+///
 /// -f : filename, optionally with subfolders relative to the location
 ///      of the executable. Subfolders above the executable location
 ///      are rejected for security reasons.
@@ -44,6 +49,9 @@ namespace Filesystem;
 /// -n : dry-run. Valid with -d, -c and -x. Reports what would happen
 ///      (bytes to write, backup that would be made, delete mode)
 ///      without writing, backing up or deleting anything.
+///      With -n -b on an EXISTING file the dry-run additionally prints
+///      the current backup status (how many older versions, their
+///      names) without making a backup or writing anything.
 ///
 /// Writes are atomic: the payload is first written to a temporary
 /// file <filename>.tmp and verified there, then moved into place, so
@@ -61,6 +69,7 @@ public static class Program
         bool delete = false;
         bool makeBackup = false;
         bool dryRun = false;
+        bool status = false;
 
         for (int i = 0; i < args.Length; i++)
         {
@@ -113,6 +122,10 @@ public static class Program
                     dryRun = true;
                     break;
 
+                case "-s":
+                    status = true;
+                    break;
+
                 default:
                     Console.Error.WriteLine($"Error: unknown parameter '{args[i]}'.");
                     PrintUsage();
@@ -124,7 +137,8 @@ public static class Program
                       + (chunkData is null ? 0 : 1)
                       + (commit ? 1 : 0)
                       + (reset ? 1 : 0)
-                      + (delete ? 1 : 0);
+                      + (delete ? 1 : 0)
+                      + (status ? 1 : 0);
 
         if (fileName is null || string.IsNullOrWhiteSpace(fileName) || modeCount != 1)
         {
@@ -132,16 +146,23 @@ public static class Program
             return 1;
         }
 
-        // Dry-run has no meaning for staging and reset.
-        if (dryRun && (chunkData is not null || reset))
+        // Dry-run has no meaning for staging, reset and status.
+        if (dryRun && (chunkData is not null || reset || status))
         {
             Console.Error.WriteLine("Error: -n is only valid with -d, -c and -x.");
             return 1;
         }
 
+        // -b is only valid with -d, -c and -n. Status is read-only.
+        if (makeBackup && (status || reset || chunkData is not null))
+        {
+            Console.Error.WriteLine("Error: -b is only valid with -d, -c and -n.");
+            return 1;
+        }
+
         try
         {
-            return Run(fileName, base64Data, chunkData, commit, makeBackup, reset, delete, dryRun);
+            return Run(fileName, base64Data, chunkData, commit, makeBackup, reset, delete, dryRun, status);
         }
         catch (Exception ex)
         {
@@ -156,14 +177,16 @@ public static class Program
         Console.Error.WriteLine("  fs -f <filename> -d <base64-data> [-b] [-n]   write file in one shot");
         Console.Error.WriteLine("  fs -f <filename> -p <base64-chunk>            append chunk to staging file");
         Console.Error.WriteLine("  fs -f <filename> -c [-b] [-n]                 commit staging file to target");
-        Console.Error.WriteLine("  -b                                            optional Gandalf backup (with -d, -c, -x)");
+        Console.Error.WriteLine("  -b                                            optional Gandalf backup (with -d, -c, -n)");
         Console.Error.WriteLine("  -n                                            dry-run: report without acting (with -d, -c, -x)");
+        Console.Error.WriteLine("  -n -b                                         dry-run with current backup status report (existing file)");
+        Console.Error.WriteLine("  fs -f <filename> -s                           backup status report (no action)");
         Console.Error.WriteLine("  fs -f <filename> -r                           reset (remove) staging file");
         Console.Error.WriteLine("  fs -f <filename> -x [-n]                   delete file (moves to the recycle bin)");
     }
 
     private static int Run(string fileName, string? base64Data, string? chunkData, bool commit,
-                           bool makeBackup, bool reset, bool delete, bool dryRun)
+                           bool makeBackup, bool reset, bool delete, bool dryRun, bool status)
     {
         // The base directory is the folder the console itself lives in.
         DirectoryInfo baseDir = new(AppContext.BaseDirectory);
@@ -188,6 +211,12 @@ public static class Program
         }
 
         Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
+
+        if (status)
+        {
+            ReportBackupStatus(fullPath);
+            return 0;
+        }
 
         if (base64Data is not null)
         {
@@ -288,7 +317,32 @@ public static class Program
         return 0;
     }
 
-    /// <summary>Reports what an action would do without performing it.</summary>
+    /// <summary>
+    /// Prints the Gandalf backup situation for a target file: whether the
+    /// file exists, how many backups it has and their names. Read-only;
+    /// changes nothing. Shared by -s and the -n -b dry-run.
+    /// </summary>
+    private static void ReportBackupStatus(string fullPath)
+    {
+        FileInfo target = new(fullPath);
+        Console.WriteLine($"Status: target {fullPath}");
+        Console.WriteLine(target.Exists
+            ? "Status: file exists."
+            : "Status: file does not exist (no backups possible yet).");
+
+        List<FileInfo> backups = BackupCycle.GetBackupStatus(target);
+        Console.WriteLine($"Status: {backups.Count} backup(s) present.");
+        foreach (FileInfo backup in backups)
+        {
+            Console.WriteLine($"Status: backup: {backup.Name}");
+        }
+    }
+
+    /// <summary>
+    /// Dry-run report for -d, -c and -x. With -n -b on an existing target
+    /// (issue #8) the current backup status is printed too, so the
+    /// administrator sees the backup situation without any action taken.
+    /// </summary>
     private static void ReportDryRun(string fullPath, long? dataLength, bool makeBackup, bool delete)
     {
         Console.WriteLine($"Dry-run: target {fullPath}");
@@ -297,14 +351,22 @@ public static class Program
         {
             Console.WriteLine("Dry-run: the file would be moved to the Windows recycle bin.");
         }
-
-
         else if (dataLength is long length)
         {
             string backupNote = new FileInfo(fullPath).Exists && makeBackup
                 ? " (previous version would be backed up in the backup subfolder first)"
                 : "";
             Console.WriteLine($"Dry-run: {length} bytes would be written{backupNote}.");
+
+            if (makeBackup && new FileInfo(fullPath).Exists)
+            {
+                List<FileInfo> backups = BackupCycle.GetBackupStatus(new FileInfo(fullPath));
+                Console.WriteLine($"Dry-run: current backup status: {backups.Count} backup(s) present.");
+                foreach (FileInfo backup in backups)
+                {
+                    Console.WriteLine($"Dry-run: backup: {backup.Name}");
+                }
+            }
         }
     }
 }
