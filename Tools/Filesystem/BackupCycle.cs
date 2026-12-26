@@ -3,7 +3,8 @@ namespace Filesystem;
 /// <summary>
 /// The Gandalf backup cycle: copies the previous version of a file to a
 /// "backup" subfolder with a timestamp postfix and keeps at most three
-/// older versions, removing the oldest one first.
+/// older versions, removing the oldest one first. Also reports the
+/// current backup status of a target file without changing anything.
 /// </summary>
 internal static class BackupCycle
 {
@@ -62,5 +63,76 @@ internal static class BackupCycle
         }
 
         Console.WriteLine($"Backup cleanup: {backups.Count} backup(s) kept for {targetFile.Name}.");
+    }
+
+    /// <summary>
+    /// Lists the backups a target file currently has, without changing
+    /// anything. Only files matching the Gandalf postfix pattern
+    /// (yyyy-MM-dd_HHmm optionally followed by a collision counter) count,
+    /// mirroring the trimming rules of MakeBackup; anything else in the
+    /// backup folder is ignored.
+    /// </summary>
+    internal static List<FileInfo> GetBackupStatus(FileInfo targetFile)
+    {
+        DirectoryInfo targetDir = targetFile.Directory!;
+        DirectoryInfo backupDir = new(Path.Combine(targetDir.FullName, "backup"));
+
+        if (!backupDir.Exists)
+        {
+            return new List<FileInfo>();
+        }
+
+        string nameWithoutExt = Path.GetFileNameWithoutExtension(targetFile.Name);
+        string ext = targetFile.Extension;
+
+        return backupDir
+            .EnumerateFiles($"{nameWithoutExt}_*{ext}")
+            .Where(f => IsGandalfPostfix(f.Name, nameWithoutExt, ext))
+            .OrderByDescending(f => f.Name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    /// <summary>
+    /// True when a backup file name follows the Gandalf postfix pattern:
+    /// <name>_<yyyy-MM-dd_HHmm>[_<counter>]<ext>, newest first ordering
+    /// identical to MakeBackup's trimming view.
+    /// </summary>
+    private static bool IsGandalfPostfix(string fileName, string nameWithoutExt, string ext)
+    {
+        // Strip the leading <name>_ prefix.
+        if (!fileName.StartsWith(nameWithoutExt + "_", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        string remainder = fileName.Substring(nameWithoutExt.Length + 1);
+
+        // Strip the extension (case-insensitive, same as EnumerateFiles pattern).
+        if (remainder.Length < ext.Length ||
+            string.Compare(remainder[^ext.Length..], ext, StringComparison.OrdinalIgnoreCase) != 0)
+        {
+            return false;
+        }
+
+        remainder = remainder[..^ext.Length];
+
+        // Split optional collision counter: _<digits> at the end.
+        int counterIndex = remainder.LastIndexOf('_');
+        if (counterIndex > 0)
+        {
+            string counter = remainder[(counterIndex + 1)..];
+            if (counter.Length > 0 && counter.All(char.IsDigit))
+            {
+                remainder = remainder[..counterIndex];
+            }
+        }
+
+        // Remainder must now be yyyy-MM-dd_HHmm.
+        return remainder.Length == 15
+            && remainder[4] == '-' && remainder[7] == '-'
+            && remainder[10] == '_' && remainder[13] == '_'
+            && remainder.Take(4).Concat(new[] { remainder[5], remainder[6], remainder[8], remainder[9] })
+                       .Concat(new[] { remainder[11], remainder[12], remainder[14], remainder[15] })
+                       .All(char.IsDigit);
     }
 }

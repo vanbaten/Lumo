@@ -201,4 +201,77 @@ public class FsCoreTests : IDisposable
         Assert.Equal(2, names.Length);
         Assert.Contains(names, n => n!.EndsWith("_2.txt")); // collision counter used
     }
+
+    // ---------------------------------------------------------------
+    // GetBackupStatus (BackupCycle, read-only status for issue #8)
+    // ---------------------------------------------------------------
+
+    [Fact]
+    public void GetBackupStatus_NoBackupFolder_ReturnsEmptyList()
+    {
+        string target = Path.Combine(_testDir, "alone.txt");
+        File.WriteAllBytes(target, "data"u8.ToArray());
+
+        var backups = BackupCycle.GetBackupStatus(new FileInfo(target));
+
+        Assert.Empty(backups);
+    }
+
+    [Fact]
+    public void GetBackupStatus_ListsGandalfBackups_NewestFirst()
+    {
+        string target = Path.Combine(_testDir, "stat.txt");
+        File.WriteAllBytes(target, "data"u8.ToArray());
+
+        string backupDir = Path.Combine(_testDir, "backup");
+        Directory.CreateDirectory(backupDir);
+        File.WriteAllBytes(Path.Combine(backupDir, "stat_2026-01-01_0900.txt"), "a"u8.ToArray());
+        File.WriteAllBytes(Path.Combine(backupDir, "stat_2026-01-02_0900.txt"), "b"u8.ToArray());
+        File.WriteAllBytes(Path.Combine(backupDir, "stat_2026-01-03_0900_2.txt"), "c"u8.ToArray());
+
+        var backups = BackupCycle.GetBackupStatus(new FileInfo(target));
+
+        Assert.Equal(3, backups.Count);
+        Assert.Equal("stat_2026-01-03_0900_2.txt", backups[0].Name);
+        Assert.Equal("stat_2026-01-01_0900.txt", backups[2].Name);
+    }
+
+    [Fact]
+    public void GetBackupStatus_IgnoresFilesWithoutGandalfPostfix()
+    {
+        string target = Path.Combine(_testDir, "stat.txt");
+        File.WriteAllBytes(target, "data"u8.ToArray());
+
+        string backupDir = Path.Combine(_testDir, "backup");
+        Directory.CreateDirectory(backupDir);
+        File.WriteAllBytes(Path.Combine(backupDir, "stat_2026-01-01_0900.txt"), "a"u8.ToArray());
+        // Not Gandalf-shaped: no timestamp, wrong separator, other name.
+        File.WriteAllBytes(Path.Combine(backupDir, "stat.txt.old"), "x"u8.ToArray());
+        File.WriteAllBytes(Path.Combine(backupDir, "stat_notes.txt"), "x"u8.ToArray());
+        File.WriteAllBytes(Path.Combine(backupDir, "other_2026-01-01_0900.txt"), "x"u8.ToArray());
+
+        var backups = BackupCycle.GetBackupStatus(new FileInfo(target));
+
+        Assert.Single(backups);
+        Assert.Equal("stat_2026-01-01_0900.txt", backups[0].Name);
+    }
+
+    [Fact]
+    public void GetBackupStatus_DoesNotChangeAnything()
+    {
+        string target = Path.Combine(_testDir, "ro.txt");
+        File.WriteAllBytes(target, "data"u8.ToArray());
+
+        string backupDir = Path.Combine(_testDir, "backup");
+        Directory.CreateDirectory(backupDir);
+        File.WriteAllBytes(Path.Combine(backupDir, "ro_2026-01-01_0900.txt"), "a"u8.ToArray());
+        string[] before = Directory.GetFileSystemEntries(_testDir, "*", SearchOption.AllDirectories)
+                                   .OrderBy(p => p).ToArray();
+
+        BackupCycle.GetBackupStatus(new FileInfo(target));
+
+        string[] after = Directory.GetFileSystemEntries(_testDir, "*", SearchOption.AllDirectories)
+                                  .OrderBy(p => p).ToArray();
+        Assert.Equal(before, after);
+    }
 }

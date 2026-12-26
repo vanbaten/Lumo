@@ -18,8 +18,9 @@ as base64, and `fs` decodes it onto disk.
 | `-p <base64-chunk>` | Append a base64 chunk (a multiple of 4 characters) to the staging file `<file>.part`; for data that does not fit on a single command line (cmd limit of roughly 8191 characters). |
 | `-c` | Commit: decode the staging file, write the result to the target file and remove the staging file. If the staged data is not valid base64, the staging file is left intact; use `-r` to reset it. Can be combined with `-b` and `-n`. |
 | `-r` | Reset: remove the staging file so you can start over. |
-| `-x` | Delete the file. By default it goes to the Windows recycle bin. With `-b` a Gandalf backup is made first and the file is deleted permanently. Supports `-n`. |
-| `-b` | Optional flag with `-d`, `-c` and `-x`: first follow the Gandalf backup cycle (backup in the `backup` subfolder with postfix `yyyy-MM-dd_HHmm`, at most 3 older versions, oldest removed first), then permanently delete the file with `-x -b`. |
+| `-x` | Delete the file; the move goes to the Windows recycle bin. Combining `-x` with `-b` is rejected. Supports `-n`. |
+| `-s` | Status: report the Gandalf backup situation for the file (how many backups, their names) without changing anything. Same report as `-n -b` but always permitted. |
+| `-b` | Optional flag with `-d`, `-c` and `-n`: first follow the Gandalf backup cycle (backup in the `backup` subfolder with postfix `yyyy-MM-dd_HHmm`, at most 3 older versions, oldest removed first). With `-n -b` on an existing file the dry-run additionally reports the current backup status instead of changing anything. |
 | `-n` | Dry-run with `-d`, `-c` and `-x`: reports what would happen (bytes to write, backup that would be made, delete mode) without writing, backing up or deleting anything. Useful for announcing actions to the administrator beforehand. |
 
 Every write is verified and atomic: the decoded data is first written to a
@@ -39,8 +40,8 @@ Produces a self-contained single-file `fs.exe` for win-x64 (dotnet 10).
 
 The core logic of `fs` is covered by unit tests in `Tools/Filesystem.Tests`
 (xUnit). The testable internals (`DecodeBase64`, `ValidateChunk`,
-`WriteVerified`, `MakeBackup`) are exposed to the test project via
-`InternalsVisibleTo`.
+`WriteVerified`, `MakeBackup`, `GetBackupStatus`) are exposed to the test
+project via `InternalsVisibleTo`.
 
 ```
 dotnet test Tools/Filesystem.Tests
@@ -50,4 +51,3 @@ Run the tests before merging any change to `Program.cs`; existing behaviour
 (base64 handling, chunk validation, atomic writes with size verification, the
 Gandalf backup cycle) is asserted there. Note that `-x` without `-b` uses the
 Windows recycle bin and is not covered by automated tests.
-
