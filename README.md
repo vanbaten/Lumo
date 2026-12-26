@@ -15,7 +15,7 @@ as base64, and `fs` decodes it onto disk.
 | Parameter | Purpose |
 |-----------|---------|
 | `-f <file>` | Target file. A relative name resolves against the location of `fs.exe` (not the working directory). **An absolute path is accepted when it lies below the exe's own folder** (issue #9); escapes above it and sibling folders that merely share a prefix are rejected. |
-| `-d <base64>` | Decode the base64 data and write it to the file in one shot. Can be combined with `-b` (backup of the previous version first) and `-n` (dry-run). |
+| `-d <base64>` | Decode the base64 data and write it to the file in one shot. Can be combined with `-b` (backup of the previous version first) and `-n` (dry-run). **Payloads above 30000 characters are refused** (issue #11): the Windows command line itself fails around 32k with an opaque WinError 206 before `fs.exe` even starts, so near that ceiling the `-p`/`-c` route is the correct answer. |
 | `-p <base64-chunk>` | Append a base64 chunk (a multiple of 4 characters) to the staging file `<file>.part`; for data that does not fit on a single command line (cmd limit of roughly 8191 characters). **A `-p` series is refused when a staging buffer already exists** (issue #10: silent appends onto a stale buffer corrupt the target); clear it first with `-r`. |
 | `-c` | Commit: decode the staging file, write the result to the target file and remove the staging file. If the staged data is not valid base64, the staging file is left intact; use `-r` to reset it. Can be combined with `-b` and `-n`. The physical target size on disk is verified against the decoded byte count inside the tool itself (issue #12); a mismatch aborts with exit code 1 and both numbers in the message. |
 | `-r` | Reset: remove the staging file so you can start over. |
@@ -31,6 +31,17 @@ exactly as many bytes as were decoded; otherwise an error is reported. The
 physical size of the target on disk is checked again after the move, so a
 silent truncation or duplication on disk aborts the command (issue #12).
 
+### Size limits (issue #11)
+
+- A single cmd line holds roughly 8191 characters; the Windows `CreateProcess`
+  ceiling is about 32k. `-d` payloads above **30000 characters** are refused by
+  `fs.exe` itself, with a pointer to the chunking route.
+- For larger content, split the base64 into chunks of at most ~7000 characters
+  and stage them with `-p` (one cmd line per chunk), then commit with `-c`.
+- Refused `-p` appends onto an existing staging buffer protect against the
+  partial-buffer corruption from issue #10; `-r` clears the buffer for a fresh
+  series.
+
 ### Building
 
 ```
@@ -44,8 +55,8 @@ Produces a self-contained single-file `fs.exe` for win-x64 (dotnet 10).
 The core logic of `fs` is covered by unit tests in `Tools/Filesystem.Tests`
 (xUnit). The testable internals (`DecodeBase64`, `ValidateChunk`,
 `WriteVerified`, `MakeBackup`, `GetBackupStatus`, `VerifyWrittenSize`,
-`TargetPathResolver.Resolve`) are exposed to the test project via
-`InternalsVisibleTo`.
+`TargetPathResolver.Resolve`, `CommandLimits`) are exposed to the test
+project via `InternalsVisibleTo`.
 
 ```
 dotnet test Tools/Filesystem.Tests
