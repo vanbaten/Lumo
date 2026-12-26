@@ -14,7 +14,7 @@ as base64, and `fs` decodes it onto disk.
 
 | Parameter | Purpose |
 |-----------|---------|
-| `-f <file>` | Target file, optionally with subfolders relative to the location of `fs.exe`. Rooted paths and escapes above the exe's folder are rejected. |
+| `-f <file>` | Target file. A relative name resolves against the location of `fs.exe` (not the working directory). **An absolute path is accepted when it lies below the exe's own folder** (issue #9); escapes above it and sibling folders that merely share a prefix are rejected. |
 | `-d <base64>` | Decode the base64 data and write it to the file in one shot. Can be combined with `-b` (backup of the previous version first) and `-n` (dry-run). |
 | `-p <base64-chunk>` | Append a base64 chunk (a multiple of 4 characters) to the staging file `<file>.part`; for data that does not fit on a single command line (cmd limit of roughly 8191 characters). **A `-p` series is refused when a staging buffer already exists** (issue #10: silent appends onto a stale buffer corrupt the target); clear it first with `-r`. |
 | `-c` | Commit: decode the staging file, write the result to the target file and remove the staging file. If the staged data is not valid base64, the staging file is left intact; use `-r` to reset it. Can be combined with `-b` and `-n`. The physical target size on disk is verified against the decoded byte count inside the tool itself (issue #12); a mismatch aborts with exit code 1 and both numbers in the message. |
@@ -43,8 +43,9 @@ Produces a self-contained single-file `fs.exe` for win-x64 (dotnet 10).
 
 The core logic of `fs` is covered by unit tests in `Tools/Filesystem.Tests`
 (xUnit). The testable internals (`DecodeBase64`, `ValidateChunk`,
-`WriteVerified`, `MakeBackup`, `GetBackupStatus`, `VerifyWrittenSize`) are
-exposed to the test project via `InternalsVisibleTo`.
+`WriteVerified`, `MakeBackup`, `GetBackupStatus`, `VerifyWrittenSize`,
+`TargetPathResolver.Resolve`) are exposed to the test project via
+`InternalsVisibleTo`.
 
 ```
 dotnet test Tools/Filesystem.Tests
