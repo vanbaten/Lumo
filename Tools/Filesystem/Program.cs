@@ -229,9 +229,9 @@ public static class Program
                            bool overwriteStaging)
     {
         // Resolution and containment validation live in TargetPathResolver
-        // (issue #10... correction: issue #9): relative names resolve
-        // against the exe's own folder, absolute paths within the root are
-        // accepted. Anything outside raises, caught by Main -> exit 1.
+        // (issue #9): relative names resolve against the exe's own folder,
+        // absolute paths within the root are accepted. Anything outside
+        // raises, caught by Main -> exit 1.
         string fullPath = TargetPathResolver.Resolve(fileName);
 
         Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
@@ -390,7 +390,7 @@ public static class Program
 
         if (delete)
         {
-            wConsole.WriteLine("Dry-run: the file would be moved to the Windows recycle bin.");
+            Console.WriteLine("Dry-run: the file would be moved to the Windows recycle bin.");
         }
         else if (dataLength is long length)
         {
