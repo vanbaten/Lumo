@@ -494,7 +494,7 @@ public class FsCoreTests : IDisposable
         // running executable's folder (backwards compatibility).
         string resolved = TargetPathResolver.Resolve("doc.txt");
 
-        Assert.True(resolved.StartsWith(
-            Path.GetFullPath(AppContext.BaseDirectory), StringComparison.OrdinalIgnoreCase));
+        Assert.StartsWith(
+            Path.GetFullPath(AppContext.BaseDirectory), resolved);
     }
 }
