@@ -30,7 +30,7 @@ public class FsCoreTests : IDisposable
     }
 
     // ---------------------------------------------------------------
-    // DecodeBase64
+    // DecodeBase64 (Base64Codec)
     // ---------------------------------------------------------------
 
     [Fact]
@@ -39,7 +39,7 @@ public class FsCoreTests : IDisposable
         byte[] expected = "Hello from fs.exe"u8.ToArray();
         string encoded = Convert.ToBase64String(expected);
 
-        byte[] actual = Program.DecodeBase64(encoded, "test");
+        byte[] actual = Base64Codec.DecodeBase64(encoded, "test");
 
         Assert.Equal(expected, actual);
     }
@@ -47,7 +47,7 @@ public class FsCoreTests : IDisposable
     [Fact]
     public void DecodeBase64_EmptyString_ReturnsEmptyArray()
     {
-        byte[] result = Program.DecodeBase64("", "test");
+        byte[] result = Base64Codec.DecodeBase64("", "test");
 
         Assert.Empty(result);
     }
@@ -58,11 +58,11 @@ public class FsCoreTests : IDisposable
     [InlineData("A===A")]      // padding in the middle
     public void DecodeBase64_Invalid_ThrowsInvalidOperationException(string input)
     {
-        Assert.Throws<InvalidOperationException>(() => Program.DecodeBase64(input, "test"));
+        Assert.Throws<InvalidOperationException>(() => Base64Codec.DecodeBase64(input, "test"));
     }
 
     // ---------------------------------------------------------------
-    // ValidateChunk
+    // ValidateChunk (Base64Codec)
     // ---------------------------------------------------------------
 
     [Theory]
@@ -71,7 +71,7 @@ public class FsCoreTests : IDisposable
     [InlineData("SGFsMB==")]
     public void ValidateChunk_ValidChunks_Pass(string chunk)
     {
-        Program.ValidateChunk(chunk);
+        Base64Codec.ValidateChunk(chunk);
     }
 
     [Theory]
@@ -81,11 +81,11 @@ public class FsCoreTests : IDisposable
     [InlineData("QU JD")]      // whitespace is not a base64 char
     public void ValidateChunk_InvalidChunks_Throw(string chunk)
     {
-        Assert.Throws<InvalidOperationException>(() => Program.ValidateChunk(chunk));
+        Assert.Throws<InvalidOperationException>(() => Base64Codec.ValidateChunk(chunk));
     }
 
     // ---------------------------------------------------------------
-    // WriteVerified (atomic write + verification)
+    // WriteVerified (SafeFileWriter, atomic write + verification)
     // ---------------------------------------------------------------
 
     [Fact]
@@ -94,7 +94,7 @@ public class FsCoreTests : IDisposable
         string target = Path.Combine(_testDir, "new.txt");
         byte[] data = "payload"u8.ToArray();
 
-        Program.WriteVerified(target, data, makeBackup: false);
+        SafeFileWriter.WriteVerified(target, data, makeBackup: false);
 
         Assert.True(File.Exists(target));
         Assert.Equal(data.Length, new FileInfo(target).Length);
@@ -108,7 +108,7 @@ public class FsCoreTests : IDisposable
         File.WriteAllBytes(target, "old content that is longer than the new one"u8.ToArray());
         byte[] data = "new"u8.ToArray();
 
-        Program.WriteVerified(target, data, makeBackup: false);
+        SafeFileWriter.WriteVerified(target, data, makeBackup: false);
 
         Assert.Equal(data, File.ReadAllBytes(target));
     }
@@ -118,7 +118,7 @@ public class FsCoreTests : IDisposable
     {
         string target = Path.Combine(_testDir, "notemp.txt");
 
-        Program.WriteVerified(target, "data"u8.ToArray(), makeBackup: false);
+        SafeFileWriter.WriteVerified(target, "data"u8.ToArray(), makeBackup: false);
 
         Assert.False(File.Exists(target + ".tmp"));
     }
@@ -129,7 +129,7 @@ public class FsCoreTests : IDisposable
         string target = Path.Combine(_testDir, "backed.txt");
         File.WriteAllBytes(target, "v1"u8.ToArray());
 
-        Program.WriteVerified(target, "v2"u8.ToArray(), makeBackup: true);
+        SafeFileWriter.WriteVerified(target, "v2"u8.ToArray(), makeBackup: true);
 
         string backupDir = Path.Combine(_testDir, "backup");
         Assert.True(Directory.Exists(backupDir));
@@ -146,13 +146,13 @@ public class FsCoreTests : IDisposable
         string target = Path.Combine(_testDir, "nobackup.txt");
         File.WriteAllBytes(target, "v1"u8.ToArray());
 
-        Program.WriteVerified(target, "v2"u8.ToArray(), makeBackup: false);
+        SafeFileWriter.WriteVerified(target, "v2"u8.ToArray(), makeBackup: false);
 
         Assert.False(Directory.Exists(Path.Combine(_testDir, "backup")));
     }
 
     // ---------------------------------------------------------------
-    // MakeBackup (Gandalf backup cycle)
+    // MakeBackup (BackupCycle, Gandalf backup cycle)
     // ---------------------------------------------------------------
 
     [Fact]
@@ -170,7 +170,7 @@ public class FsCoreTests : IDisposable
         File.WriteAllBytes(Path.Combine(backupDir, "cycle_2026-01-02_0900.txt"), "middle1"u8.ToArray());
         File.WriteAllBytes(Path.Combine(backupDir, "cycle_2026-01-03_0900.txt"), "middle2"u8.ToArray());
 
-        Program.MakeBackup(new FileInfo(target));
+        BackupCycle.MakeBackup(new FileInfo(target));
 
         var remaining = Directory.GetFiles(backupDir, "cycle_*.txt")
                                  .Select(Path.GetFileName)
@@ -181,7 +181,7 @@ public class FsCoreTests : IDisposable
         Assert.DoesNotContain("cycle_2026-01-01_0900.txt", remaining);
         Assert.Contains("cycle_2026-01-03_0900.txt", remaining);
         // The freshly made backup carries today's timestamp.
-        Assert.Contains(remaining, n => n.StartsWith("cycle_" + DateTime.Now.ToString("yyyy-MM-dd")));
+        Assert.Contains(remaining, n => n!.StartsWith("cycle_" + DateTime.Now.ToString("yyyy-MM-dd")));
     }
 
     [Fact]
@@ -195,10 +195,10 @@ public class FsCoreTests : IDisposable
         Directory.CreateDirectory(backupDir);
         File.WriteAllBytes(Path.Combine(backupDir, $"coll_{stamp}.txt"), "already-made-this-minute"u8.ToArray());
 
-        Program.MakeBackup(new FileInfo(target));
+        BackupCycle.MakeBackup(new FileInfo(target));
 
         var names = Directory.GetFiles(backupDir, "coll_*.txt").Select(Path.GetFileName).ToArray();
         Assert.Equal(2, names.Length);
-        Assert.Contains(names, n => n.EndsWith("_2.txt")); // collision counter used
+        Assert.Contains(names, n => n!.EndsWith("_2.txt")); // collision counter used
     }
 }
