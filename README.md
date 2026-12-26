@@ -1,5 +1,6 @@
 # lumo
 
+
 Utility programs for Lumo: small tools that support working with Lumo on the
 local file system.
 
@@ -15,11 +16,11 @@ as base64, and `fs` decodes it onto disk.
 |-----------|---------|
 | `-f <file>` | Target file, optionally with subfolders relative to the location of `fs.exe`. Rooted paths and escapes above the exe's folder are rejected. |
 | `-d <base64>` | Decode the base64 data and write it to the file in one shot. Can be combined with `-b` (backup of the previous version first) and `-n` (dry-run). |
-| `-p <base64-chunk>` | Append a base64 chunk (a multiple of 4 characters) to the staging file `<file>.part`; for data that does not fit on a single command line (cmd limit of roughly 8191 characters). |
+| `-p <base64-chunk>` | Append a base64 chunk (a multiple of 4 characters) to the staging file `<file>.part`; for data that does not fit on a single command line (cmd limit of roughly 8191 characters). **A `-p` series is refused when a staging buffer already exists** (issue #10: silent appends onto a stale buffer corrupt the target); clear it first with `-r`. |
 | `-c` | Commit: decode the staging file, write the result to the target file and remove the staging file. If the staged data is not valid base64, the staging file is left intact; use `-r` to reset it. Can be combined with `-b` and `-n`. |
 | `-r` | Reset: remove the staging file so you can start over. |
 | `-x` | Delete the file; the move goes to the Windows recycle bin. Combining `-x` with `-b` is rejected. Supports `-n`. |
-| `-s` | Status: report the Gandalf backup situation for the file (how many backups, their names) without changing anything. Same report as `-n -b` but always permitted. |
+| `-s` | Status: report the Gandalf backup situation for the file (how many backups, their names) **and the staging situation** (characters buffered in `<file>.part`) without changing anything. Same backup report as `-n -b` but always permitted. |
 | `-b` | Optional flag with `-d`, `-c` and `-n`: first follow the Gandalf backup cycle (backup in the `backup` subfolder with postfix `yyyy-MM-dd_HHmm`, at most 3 older versions, oldest removed first). With `-n -b` on an existing file the dry-run additionally reports the current backup status instead of changing anything. |
 | `-n` | Dry-run with `-d`, `-c` and `-x`: reports what would happen (bytes to write, backup that would be made, delete mode) without writing, backing up or deleting anything. Useful for announcing actions to the administrator beforehand. |
 

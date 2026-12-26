@@ -12,7 +12,12 @@ namespace Filesystem;
 ///       Needed when the data does not fit on one command line
 ///       (cmd limit ~8191 characters). Each chunk must be a multiple
 ///       of 4 characters; all chunks together must form exactly one
-///       valid base64 string.
+///       valid base64 string. A -p series on a file that already has
+///       a staging buffer is REFUSED (exit code non-zero): broken
+///       series used to leave a partial buffer behind and the next
+///       series silently appended onto it, corrupting the target
+///       (issue #10). Clear the stale buffer with -r before starting
+///       a new -p series.
 ///
 ///   fs -f <filename> -c [-b] [-n]
 ///       Commit: decode the staging file, write the result to the
@@ -28,8 +33,10 @@ namespace Filesystem;
 ///
 ///   fs -f <filename> -s
 ///       Status: report the Gandalf backup situation for the file
-///       (how many backups, their names) without changing anything.
-///       Same output as -n -b but always permitted.
+///       (how many backups, their names) AND the current staging
+///       situation (bytes buffered in <filename>.part), without
+///       changing anything. Same backup output as -n -b but always
+///       permitted.
 ///
 /// -f : filename, optionally with subfolders relative to the location
 ///      of the executable. Subfolders above the executable location
@@ -180,7 +187,7 @@ public static class Program
         Console.Error.WriteLine("  -b                                            optional Gandalf backup (with -d, -c, -n)");
         Console.Error.WriteLine("  -n                                            dry-run: report without acting (with -d, -c, -x)");
         Console.Error.WriteLine("  -n -b                                         dry-run with current backup status report (existing file)");
-        Console.Error.WriteLine("  fs -f <filename> -s                           backup status report (no action)");
+        Console.Error.WriteLine("  fs -f <filename> -s                           backup and staging status report (no action)");
         Console.Error.WriteLine("  fs -f <filename> -r                           reset (remove) staging file");
         Console.Error.WriteLine("  fs -f <filename> -x [-n]                   delete file (moves to the recycle bin)");
     }
@@ -276,6 +283,16 @@ public static class Program
 
         if (chunkData is not null)
         {
+            // Refuse appending onto an existing staging buffer (issue #10):
+            // a broken -p series leaves a partial buffer behind, and a
+            // silent append onto it corrupts the committed target. A fresh
+            // series must start clean; -r clears the stale buffer.
+            if (File.Exists(stagingPath))
+            {
+                Console.Error.WriteLine($"Error: staging buffer non-empty ({new FileInfo(stagingPath).Length} characters); refusing to append (issue #10). Use -r to reset the staging file, or -s to inspect it.");
+                return 1;
+            }
+
             Base64Codec.ValidateChunk(chunkData);
             File.AppendAllText(stagingPath, chunkData);
             long total = new FileInfo(stagingPath).Length;
@@ -319,8 +336,9 @@ public static class Program
 
     /// <summary>
     /// Prints the Gandalf backup situation for a target file: whether the
-    /// file exists, how many backups it has and their names. Read-only;
-    /// changes nothing. Shared by -s and the -n -b dry-run.
+    /// file exists, how many backups it has and their names, plus the
+    /// current staging situation (bytes buffered in <filename>.part).
+    /// Read-only; changes nothing. Shared by -s and the -n -b dry-run.
     /// </summary>
     private static void ReportBackupStatus(string fullPath)
     {
@@ -336,6 +354,12 @@ public static class Program
         {
             Console.WriteLine($"Status: backup: {backup.Name}");
         }
+
+        string stagingPath = fullPath + ".part";
+        FileInfo staging = new(stagingPath);
+        Console.WriteLine(staging.Exists
+            ? $"Status: staging buffer: {staging.Length} characters in {staging.Name}."
+            : "Status: no staging buffer present.");
     }
 
     /// <summary>
