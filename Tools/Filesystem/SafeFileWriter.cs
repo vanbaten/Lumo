@@ -3,7 +3,10 @@ namespace Filesystem;
 /// <summary>
 /// Atomic file writing: the payload is first written to a temporary
 /// file, verified there, and then moved into place. Uses the Gandalf
-/// backup cycle when requested, before the target is replaced.
+/// backup cycle when requested, before the target is replaced. After
+/// the move the physical target size is verified against the expected
+/// byte count (issue #12), so a silent truncation on disk can never
+/// pass unnoticed.
 /// </summary>
 internal static class SafeFileWriter
 {
@@ -58,6 +61,28 @@ internal static class SafeFileWriter
             {
                 File.Delete(tempPath);
             }
+        }
+
+        // Final layer (issue #12): the PHYSICAL target on disk must hold
+        // exactly the decoded byte count. This catches OS-level sync or
+        // flush anomalies that the .tmp check above cannot see.
+        VerifyWrittenSize(fullPath, data.Length);
+    }
+
+    /// <summary>
+    /// Verifies the physical size of the target file on disk against the
+    /// expected byte count (issue #12). Throws with both numbers when
+    /// they diverge; exit code 1 for the CLI, staging file intact so the
+    /// caller can retry with -c or reset with -r.
+    /// </summary>
+    internal static void VerifyWrittenSize(string fullPath, long expectedBytes)
+    {
+        long actual = new FileInfo(fullPath).Length;
+
+        if (actual != expectedBytes)
+        {
+            throw new InvalidOperationException(
+                $"disk verification failed: target holds {actual} bytes on disk but {expectedBytes} bytes were decoded.");
         }
     }
 }
