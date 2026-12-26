@@ -15,11 +15,18 @@ internal static class TargetPathResolver
     /// directory). Both forms must stay below the exe's own root:
     /// ".." escapes and sibling folders that merely share a prefix are
     /// rejected. Returns the normalized full path of the target.
+    /// The baseRoot overload exists for unit tests (issue #9 proof
+    /// round); production callers use the default (exe folder).
     /// </summary>
     internal static string Resolve(string fileName)
     {
-        // The base directory is the folder the console itself lives in.
-        DirectoryInfo baseDir = new(AppContext.BaseDirectory);
+        return Resolve(fileName, AppContext.BaseDirectory);
+    }
+
+    /// <summary>Core resolution against an explicit base root.</summary>
+    internal static string Resolve(string fileName, string baseDirectory)
+    {
+        DirectoryInfo baseDir = new(baseDirectory);
         string baseRoot = baseDir.FullName.TrimEnd(
             Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
 
