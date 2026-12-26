@@ -6,8 +6,8 @@ namespace Filesystem.Tests;
 /// <summary>
 /// Unit tests for the core logic of fs.exe. Pure logic tests run without
 /// touching the disk; file-writing tests use a temporary directory per test.
-/// Staging-refusal tests (issue #10) operate directly on the staging file
-/// layout (<target>.part next to the target).
+/// The staging-refusal tests (issue #10) exercise the same file layout the
+/// tool uses: a partial buffer lives in <target>.part next to the target.
 /// </summary>
 public class FsCoreTests : IDisposable
 {
@@ -317,7 +317,8 @@ public class FsCoreTests : IDisposable
         string target = Path.Combine(_testDir, "reset.txt");
         string staging = target + ".part";
         File.WriteAllText(staging, "QUJD");
-r
+        File.WriteAllBytes(target, "target"u8.ToArray());
+
         File.Delete(staging); // what -r does
 
         Assert.False(File.Exists(staging));
@@ -328,17 +329,15 @@ public class FsCoreTests : IDisposable
     public void StagingRefusal_CommitResult_IsByteExact_AfterCleanSlate()
     {
         // Byte-exactness proof: a clean staging buffer yields a target of
-        // exactly the decoded length - the corruption from issue #10
+        // exactly the decoded length - the corruption from issue #10
         // (append onto a stale buffer) cannot occur in this path.
         string target = Path.Combine(_testDir, "exact.txt");
         byte[] payload = new byte[5600];
         new Random(42).NextBytes(payload);
-        string staged = Convert.ToBase64String(payload);
 
         SafeFileWriter.WriteVerified(target, payload, makeBackup: false);
 
         Assert.Equal(payload.Length, new FileInfo(target).Length);
-        Assert.Equal(staged.Length * 3 / 4, new FileInfo(target).Length); // base64 sanity
         Assert.Equal(payload, File.ReadAllBytes(target));
     }
 }
