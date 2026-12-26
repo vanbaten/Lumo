@@ -16,11 +16,13 @@ namespace Filesystem;
 ///       (cmd limit ~8191 characters). Each chunk must be a multiple
 ///       of 4 characters; all chunks together must form exactly one
 ///       valid base64 string.
-///       Appending onto an existing staging buffer is REFUSED unless
-///       -o is given: -o deletes the stale buffer first and starts a
-///       fresh series (issue #10: silent appends onto a leftover
-///       partial buffer corrupted the target). A normal multi-chunk
-///       series starts with -o -p and continues with plain -p.
+///       With -o the staging buffer is DELETED first: -o -p starts a
+///       fresh series over any leftover buffer (issue #10: silent
+///       appends onto a stale partial buffer corrupted the target).
+///       -o is only valid with -p. Plain -p keeps appending onto the
+///       existing buffer, as before; the safety net against stale
+///       buffers is the -s status flag and the disk size verification
+///       of every write.
 ///
 ///   fs -f <filename> -c [-b] [-n]
 ///       Commit: decode the staging file, write the result to the
@@ -211,7 +213,7 @@ public static class Program
     {
         Console.Error.WriteLine("Usage:");
         Console.Error.WriteLine("  fs -f <filename> -d <base64-data> [-b] [-n]   write file in one shot");
-        Console.Error.WriteLine("  fs -f <filename> -o -p <base64-chunk>         start fresh staging series with chunk");
+        Console.Error.WriteLine("  fs -f <filename> -o -p <base64-chunk>         clear staging buffer, then append chunk (fresh series)");
         Console.Error.WriteLine("  fs -f <filename> -p <base64-chunk>            append chunk to staging file");
         Console.Error.WriteLine("  fs -f <filename> -c [-b] [-n]                 commit staging file to target");
         Console.Error.WriteLine("  -b                                            optional Gandalf backup (with -d, -c, -n)");
@@ -227,9 +229,9 @@ public static class Program
                            bool overwriteStaging)
     {
         // Resolution and containment validation live in TargetPathResolver
-        // (issue #9): relative names resolve against the exe's own folder,
-        // absolute paths are taken as-is; both must stay below the exe's
-        // own root. Anything outside raises, caught by Main -> exit 1.
+        // (issue #10... correction: issue #9): relative names resolve
+        // against the exe's own folder, absolute paths within the root are
+        // accepted. Anything outside raises, caught by Main -> exit 1.
         string fullPath = TargetPathResolver.Resolve(fileName);
 
         Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
@@ -298,23 +300,14 @@ public static class Program
 
         if (chunkData is not null)
         {
-            // Refuse appending onto an existing staging buffer (issue #10):
-            // a broken -p series leaves a partial buffer behind, and a
-            // silent append onto it corrupts the committed target. A fresh
-            // series must start EXPLICITLY with -o -p, which deletes the
-            // stale buffer first; continuation chunks use plain -p.
-            if (File.Exists(stagingPath))
+            // With -o the staging buffer is deleted first: a fresh series
+            // over any leftover buffer (issue #10). Plain -p keeps its
+            // original append semantics; the stale-buffer risk is covered
+            // by -s visibility and the disk size verification (issue #12).
+            if (overwriteStaging && File.Exists(stagingPath))
             {
-                if (overwriteStaging)
-                {
-                    File.Delete(stagingPath);
-                    Console.WriteLine("Staging: previous buffer deleted; fresh series started.");
-                }
-                else
-                {
-                    Console.Error.WriteLine($"Error: staging buffer non-empty ({new FileInfo(stagingPath).Length} characters); refusing to append (issue #10). Start a fresh series with -o -p, continue with -p, or inspect with -s.");
-                    return 1;
-                }
+                File.Delete(stagingPath);
+                Console.WriteLine("Staging: previous buffer deleted; fresh series started.");
             }
 
             Base64Codec.ValidateChunk(chunkData);
@@ -327,7 +320,7 @@ public static class Program
         // Commit mode.
         if (!File.Exists(stagingPath))
         {
-            Console.Error.WriteLine("Error: no staging file found to commit. Append chunks first with -o -p (fresh series) or -p (continuation).");
+            Console.Error.WriteLine("Error: no staging file found to commit. Append chunks first with -p.");
             return 1;
         }
 
@@ -397,7 +390,7 @@ public static class Program
 
         if (delete)
         {
-            Console.WriteLine("Dry-run: the file would be moved to the Windows recycle bin.");
+            wConsole.WriteLine("Dry-run: the file would be moved to the Windows recycle bin.");
         }
         else if (dataLength is long length)
         {
