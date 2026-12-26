@@ -96,9 +96,12 @@ internal static class BackupCycle
     /// <summary>
     /// True when a backup file name follows the Gandalf postfix pattern:
     /// <name>_<yyyy-MM-dd_HHmm>[_<counter>]<ext>. The timestamp must be
-    /// four digits, dash, two digits, dash, two digits, underscore, four
-    /// digits; an optional trailing underscore plus digits is the collision
-    /// counter added by MakeBackup.
+    /// digits and dashes in the fixed shape yyyy-MM-dd_HHmm; an optional
+    /// trailing underscore plus digits is the collision counter added by
+    /// MakeBackup. The HHmm part of the timestamp is digits too, so the
+    /// counter split is only attempted when the full remainder is NOT
+    /// itself a valid timestamp (otherwise _0900 would be mistaken for a
+    /// counter).
     /// </summary>
     private static bool IsGandalfPostfix(string fileName, string nameWithoutExt, string ext)
     {
@@ -119,31 +122,40 @@ internal static class BackupCycle
 
         remainder = remainder[..^ext.Length];
 
-        // Split optional collision counter: _<digits> at the very end.
-        int counterIndex = remainder.LastIndexOf('_');
-        if (counterIndex > 0)
+        // First try the whole remainder as the timestamp itself.
+        if (IsTimestampShape(remainder))
         {
-            string counter = remainder[(counterIndex + 1)..];
-            if (counter.Length > 0 && counter.All(char.IsDigit))
-            {
-                remainder = remainder[..counterIndex];
-            }
+            return true;
         }
 
-        // Remainder must now be yyyy-MM-dd_HHmm: exactly 15 characters with
-        // separators at the fixed positions and only digits elsewhere.
-        if (remainder.Length != 15)
+        // Otherwise split an optional collision counter (_<digits> at the
+        // end) and try the remainder before it as the timestamp.
+        int counterIndex = remainder.LastIndexOf('_');
+        if (counterIndex <= 0)
+        {
+            return false;
+        }
+
+        string counter = remainder[(counterIndex + 1)..];
+        if (counter.Length == 0 || !counter.All(char.IsDigit))
+        {
+            return false;
+        }
+
+        return IsTimestampShape(remainder[..counterIndex]);
+    }
+
+    /// <summary>True for exactly yyyy-MM-dd_HHmm (digits at fixed positions).</summary>
+    private static bool IsTimestampShape(string s)
+    {
+        if (s.Length != 15)
         {
             return false;
         }
 
         for (int i = 0; i < 15; i++)
         {
-            char c = remainder[i];
-            bool isSeparator = (i == 4 || i == 7) ? c == '-'
-                             : (i == 10) ? c == '_'
-                             : false;
-
+            char c = s[i];
             if (i == 4 || i == 7)
             {
                 if (c != '-') return false;
