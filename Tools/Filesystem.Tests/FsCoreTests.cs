@@ -497,4 +497,47 @@ public class FsCoreTests : IDisposable
         Assert.StartsWith(
             Path.GetFullPath(AppContext.BaseDirectory), resolved);
     }
+
+    // ---------------------------------------------------------------
+    // CommandLimits (issue #11: clear refusal for oversized -d payloads)
+    // ---------------------------------------------------------------
+
+    [Fact]
+    public void CommandLimits_PayloadUnderLimit_Passes()
+    {
+        string payload = new string('A', CommandLimits.MaxDPayloadLength); // exactly at the limit
+
+        Assert.False(CommandLimits.ExceedsDPayloadLimit(payload));
+    }
+
+    [Fact]
+    public void CommandLimits_PayloadAboveLimit_IsRefused()
+    {
+        string payload = new string('A', CommandLimits.MaxDPayloadLength + 1);
+
+        Assert.True(CommandLimits.ExceedsDPayloadLimit(payload));
+    }
+
+    [Fact]
+    public void CommandLimits_RefusalMessage_NamesLimitActualLengthAndChunkRoute()
+    {
+        string payload = new string('A', 44897); // the PosTerminal overrun size
+
+        string message = CommandLimits.DPayloadLimitMessage(payload);
+
+        Assert.Contains("44897", message);
+        Assert.Contains("30000", message);
+        Assert.Contains("-p", message);
+        Assert.Contains("-c", message);
+    }
+
+    [Fact]
+    public void CommandLimits_MessageReferencesChunkingAsTheRoute()
+    {
+        // The actionable part of the message: the caller must learn that
+        // -p/-c staging is the way forward, not that -d is "broken".
+        string message = CommandLimits.DPayloadLimitMessage(new string('A', 60001));
+
+        Assert.Contains("stage and commit", message);
+    }
 }
