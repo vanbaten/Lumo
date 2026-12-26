@@ -67,10 +67,11 @@ internal static class BackupCycle
 
     /// <summary>
     /// Lists the backups a target file currently has, without changing
-    /// anything. Only files matching the Gandalf postfix pattern
-    /// (yyyy-MM-dd_HHmm optionally followed by a collision counter) count,
-    /// mirroring the trimming rules of MakeBackup; anything else in the
-    /// backup folder is ignored.
+    /// anything (issue #8). Only files matching the Gandalf postfix
+    /// pattern <name>_<yyyy-MM-dd_HHmm>[_<counter>]<ext> count, mirroring
+    /// the trimming rules of MakeBackup; anything else in the backup
+    /// folder is ignored. Newest-first ordering, identical to MakeBackup's
+    /// trimming view.
     /// </summary>
     internal static List<FileInfo> GetBackupStatus(FileInfo targetFile)
     {
@@ -94,8 +95,10 @@ internal static class BackupCycle
 
     /// <summary>
     /// True when a backup file name follows the Gandalf postfix pattern:
-    /// <name>_<yyyy-MM-dd_HHmm>[_<counter>]<ext>, newest first ordering
-    /// identical to MakeBackup's trimming view.
+    /// <name>_<yyyy-MM-dd_HHmm>[_<counter>]<ext>. The timestamp must be
+    /// four digits, dash, two digits, dash, two digits, underscore, four
+    /// digits; an optional trailing underscore plus digits is the collision
+    /// counter added by MakeBackup.
     /// </summary>
     private static bool IsGandalfPostfix(string fileName, string nameWithoutExt, string ext)
     {
@@ -116,7 +119,7 @@ internal static class BackupCycle
 
         remainder = remainder[..^ext.Length];
 
-        // Split optional collision counter: _<digits> at the end.
+        // Split optional collision counter: _<digits> at the very end.
         int counterIndex = remainder.LastIndexOf('_');
         if (counterIndex > 0)
         {
@@ -127,12 +130,34 @@ internal static class BackupCycle
             }
         }
 
-        // Remainder must now be yyyy-MM-dd_HHmm.
-        return remainder.Length == 15
-            && remainder[4] == '-' && remainder[7] == '-'
-            && remainder[10] == '_' && remainder[13] == '_'
-            && remainder.Take(4).Concat(new[] { remainder[5], remainder[6], remainder[8], remainder[9] })
-                       .Concat(new[] { remainder[11], remainder[12], remainder[14], remainder[15] })
-                       .All(char.IsDigit);
+        // Remainder must now be yyyy-MM-dd_HHmm: exactly 15 characters with
+        // separators at the fixed positions and only digits elsewhere.
+        if (remainder.Length != 15)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < 15; i++)
+        {
+            char c = remainder[i];
+            bool isSeparator = (i == 4 || i == 7) ? c == '-'
+                             : (i == 10) ? c == '_'
+                             : false;
+
+            if (i == 4 || i == 7)
+            {
+                if (c != '-') return false;
+            }
+            else if (i == 10)
+            {
+                if (c != '_') return false;
+            }
+            else if (!char.IsDigit(c))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 }
