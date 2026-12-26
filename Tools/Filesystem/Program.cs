@@ -22,16 +22,15 @@ namespace Filesystem;
 ///   fs -f <filename> -r
 ///       Reset: remove the staging file so you can start over.
 ///
-///   fs -f <filename> -x [-b] [-n]
-///       Delete: remove the file. Without -b it goes to the Windows
-///       recycle bin; with -b a Gandalf backup is made first and the
-///       file is deleted permanently.
+///   fs -f <filename> -x [-n]
+///       Delete: move the file to the Windows recycle bin.
+///       Combining -x with -b is rejected.
 ///
 /// -f : filename, optionally with subfolders relative to the location
 ///      of the executable. Subfolders above the executable location
 ///      are rejected for security reasons.
 ///
-/// -b : optional Gandalf backup. Valid with -d, -c and -x.
+/// -b : optional Gandalf backup. Valid with -d and -c.
 ///      With -b the tool follows the Gandalf backup strategy:
 ///   1. Older versions of a file are kept in a subfolder named "backup"
 ///      next to the file being written.
@@ -162,7 +161,7 @@ public static class Program
         Console.Error.WriteLine("  -b                                            optional Gandalf backup (with -d, -c, -x)");
         Console.Error.WriteLine("  -n                                            dry-run: report without acting (with -d, -c, -x)");
         Console.Error.WriteLine("  fs -f <filename> -r                           reset (remove) staging file");
-        Console.Error.WriteLine("  fs -f <filename> -x [-b] [-n]                 delete file (recycle bin; with -b backup first)");
+        Console.Error.WriteLine("  fs -f <filename> -x [-n]                   delete file (moves to the recycle bin)");
     }
 
     private static int Run(string fileName, string? base64Data, string? chunkData, bool commit,
@@ -207,6 +206,12 @@ public static class Program
             return 0;
         }
 
+        if (delete && makeBackup)
+        {
+            Console.Error.WriteLine("Error: -x combined with -b is not allowed; deletes always go to the recycle bin.");
+            return 1;
+        }
+
         if (delete)
         {
             if (!File.Exists(fullPath))
@@ -221,17 +226,8 @@ public static class Program
                 return 0;
             }
 
-            if (makeBackup)
-            {
-                MakeBackup(new FileInfo(fullPath));
-                File.Delete(fullPath);
-                Console.WriteLine("OK: backup made and file deleted permanently.");
-            }
-            else
-            {
-                SendToRecycleBin(fullPath);
-                Console.WriteLine("OK: file moved to the Windows recycle bin.");
-            }
+            SendToRecycleBin(fullPath);
+            Console.WriteLine("OK: file moved to the Windows recycle bin.");
             return 0;
         }
 
@@ -301,10 +297,10 @@ public static class Program
 
         if (delete)
         {
-            Console.WriteLine(makeBackup
-                ? "Dry-run: a Gandalf backup would be made first, then the file would be deleted permanently."
-                : "Dry-run: the file would be moved to the Windows recycle bin.");
+            Console.WriteLine("Dry-run: the file would be moved to the Windows recycle bin.");
         }
+
+
         else if (dataLength is long length)
         {
             string backupNote = new FileInfo(fullPath).Exists && makeBackup
@@ -484,11 +480,17 @@ public static class Program
             .OrderByDescending(f => f.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
+        // Recycle-bin semantics: trimming stays reversible. Only files
+        // matching the Gandalf postfix pattern take part; anything else
+        // in the backup folder is ignored.
         while (backups.Count > MaxBackups)
         {
-            FileInfo oldest = backups[^1];
-            oldest.Delete();
-            backups.RemoveAt(backups.Count - 1);
+            FileInfo oldest = backups[backups.Count-1];
+            SendToRecycleBin(oldest.FullName);
+            Console.WriteLine($"Backup cleanup: recycled {oldest.Name}.");
+            backups.RemoveAt(backups.Count-1);
         }
+
+        Console.WriteLine($"Backup cleanup: {backups.Count} backup(s) kept for {targetFile.Name}.");
     }
 }
