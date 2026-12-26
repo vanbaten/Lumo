@@ -1,0 +1,32 @@
+    /// <summary>
+    /// Dry-run report for -d, -c and -x. With -n -b on an existing target
+    /// (issue #8) the current backup status is printed too, so the
+    /// administrator sees the backup situation without any action taken.
+    /// </summary>
+    private static void ReportDryRun(string fullPath, long? dataLength, bool makeBackup, bool delete)
+    {
+        Console.WriteLine($"Dry-run: target {fullPath}");
+
+        if (delete)
+        {
+            Console.WriteLine("Dry-run: the file would be moved to the Windows recycle bin.");
+        }
+        else if (dataLength is long length)
+        {
+            string backupNote = new FileInfo(fullPath).Exists && makeBackup
+                ? " (previous version would be backed up in the backup subfolder first)"
+                : "";
+            Console.WriteLine($"Dry-run: {length} bytes would be written{backupNote}.");
+
+            if (makeBackup && new FileInfo(fullPath).Exists)
+            {
+                List<FileInfo> backups = BackupCycle.GetBackupStatus(new FileInfo(fullPath));
+                Console.WriteLine($"Dry-run: current backup status: {backups.Count} backup(s) present.");
+                foreach (FileInfo backup in backups)
+                {
+                    Console.WriteLine($"Dry-run: backup: {backup.Name}");
+                }
+            }
+        }
+    }
+}
