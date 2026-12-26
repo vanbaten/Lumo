@@ -38,9 +38,13 @@ namespace Filesystem;
 ///       changing anything. Same backup output as -n -b but always
 ///       permitted.
 ///
-/// -f : filename, optionally with subfolders relative to the location
-///      of the executable. Subfolders above the executable location
-///      are rejected for security reasons.
+/// -f : the target file. A RELATIVE name resolves against the folder
+///      of the executable (NOT the current working directory). An
+///      ABSOLUTE path is accepted when it lies below the executable's
+///      own folder (issue #9); absolute paths above or outside it are
+///      rejected, as are ".." escapes and sibling folders that merely
+///      share a prefix. -b, -p/-c, -x and -n work unchanged with both
+///      forms.
 ///
 /// -b : optional Gandalf backup. Valid with -d and -c.
 ///      With -b the tool follows the Gandalf backup strategy:
@@ -195,30 +199,14 @@ public static class Program
     private static int Run(string fileName, string? base64Data, string? chunkData, bool commit,
                            bool makeBackup, bool reset, bool delete, bool dryRun, bool status)
     {
-        // The base directory is the folder the console itself lives in.
-        DirectoryInfo baseDir = new(AppContext.BaseDirectory);
-
-        if (Path.IsPathRooted(fileName))
-        {
-            Console.Error.WriteLine("Error: -f must be a relative filename, not a rooted path.");
-            return 1;
-        }
-
-        string fullPath = Path.GetFullPath(Path.Combine(baseDir.FullName, fileName));
-
-        // Allow only subfolders below the executable location: reject
-        // ".." escapes and sibling folders that merely share a prefix.
-        string baseRoot = baseDir.FullName.TrimEnd(
-            Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-
-        if (!fullPath.StartsWith(baseRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
-        {
-            Console.Error.WriteLine("Error: -f may only contain subfolders below the location of the console.");
-            return 1;
-        }
+        // Resolution and containment validation live in TargetPathResolver
+        // (issue #9): relative names resolve against the exe's own folder,
+        // absolute paths are taken as-is; both must stay below the exe's
+        // own root. Anything outside raises, caught by Main -> exit 1.
+        string fullPath = TargetPathResolver.Resolve(fileName);
 
         Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
-
+
         if (status)
         {
             ReportBackupStatus(fullPath);

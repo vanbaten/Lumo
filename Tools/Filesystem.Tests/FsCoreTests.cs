@@ -6,8 +6,9 @@ namespace Filesystem.Tests;
 /// <summary>
 /// Unit tests for the core logic of fs.exe. Pure logic tests run without
 /// touching the disk; file-writing tests use a temporary directory per test.
-/// The staging-refusal tests (issue #10) exercise the same file layout the
-/// tool uses: a partial buffer lives in <target>.part next to the target.
+/// The TargetPathResolver tests (issue #9) build a synthetic root and pass
+/// it explicitly via the test overload, so the resolver is testable
+/// without moving the binary.
 /// </summary>
 public class FsCoreTests : IDisposable
 {
@@ -408,5 +409,92 @@ public class FsCoreTests : IDisposable
 
         Assert.Throws<FileNotFoundException>(
             () => SafeFileWriter.VerifyWrittenSize(target, expectedBytes: 10));
+    }
+
+    // ---------------------------------------------------------------
+    // TargetPathResolver (issue #9: absolute paths within the exe root)
+    // The resolver gets an explicit base root for the proof round, so
+    // these tests work against a synthetic root in temp.
+    // ---------------------------------------------------------------
+
+    [Fact]
+    public void Resolve_AbsolutePathBelowBaseRoot_IsAccepted()
+    {
+        string root = Path.TrimEndingDirectorySeparator(_testDir);
+        string target = Path.Combine(root, "sub", "doc.txt");
+
+        string resolved = TargetPathResolver.Resolve(target, root);
+
+        Assert.Equal(Path.GetFullPath(target), resolved);
+    }
+
+    [Fact]
+    public void Resolve_RelativeName_ResolvesAgainstGivenBaseRoot()
+    {
+        string root = Path.TrimEndingDirectorySeparator(_testDir);
+
+        string resolved = TargetPathResolver.Resolve("doc.txt", root);
+
+        Assert.Equal(Path.GetFullPath(Path.Combine(root, "doc.txt")), resolved);
+    }
+
+    [Fact]
+    public void Resolve_AbsolutePathOutsideBaseRoot_IsRejected()
+    {
+        // A root strictly inside temp; temp itself (and therefore any
+        // other temp child) lies outside it.
+        string root = Path.Combine(_testDir, "root9");
+        Directory.CreateDirectory(root);
+        string outside = Path.Combine(_testDir, "other", "doc.txt");
+
+        var ex = Assert.Throws<InvalidOperationException>(
+            () => TargetPathResolver.Resolve(outside, root));
+
+        Assert.Contains("below the location of the console", ex.Message);
+    }
+
+    [Fact]
+    public void Resolve_DotDotEscape_IsRejected()
+    {
+        string root = Path.TrimEndingDirectorySeparator(_testDir);
+        // Normalizes ABOVE the root: must be refused.
+        string escape = Path.Combine(root, "sub", "..", "..", "doc.txt");
+
+        Assert.Throws<InvalidOperationException>(
+            () => TargetPathResolver.Resolve(escape, root));
+    }
+
+    [Fact]
+    public void Resolve_SiblingPrefixFolder_IsRejected()
+    {
+        // Sibling folder that merely shares a prefix with the base root
+        // (e.g. C:\Users\Lumo vs C:\Users\LumoOther) must be rejected.
+        string root = Path.TrimEndingDirectorySeparator(_testDir);
+        string sibling = root + "Other\file.txt";
+
+        Assert.Throws<InvalidOperationException>(
+            () => TargetPathResolver.Resolve(sibling, root));
+    }
+
+    [Fact]
+    public void Resolve_RootItself_IsRejected()
+    {
+        // The root exactly (a file would be weird there, but the prefix
+        // rule requires root + separator) must not be accepted.
+        string root = Path.TrimEndingDirectorySeparator(_testDir);
+
+        Assert.Throws<InvalidOperationException>(
+            () => TargetPathResolver.Resolve(root, root));
+    }
+
+    [Fact]
+    public void Resolve_ProductionOverload_StillUsesExecutableBase()
+    {
+        // The one-argument overload must keep resolving relative to the
+        // running executable's folder (backwards compatibility).
+        string resolved = TargetPathResolver.Resolve("doc.txt");
+
+        Assert.StartsWith(
+            Path.GetFullPath(AppContext.BaseDirectory), resolved);
     }
 }
