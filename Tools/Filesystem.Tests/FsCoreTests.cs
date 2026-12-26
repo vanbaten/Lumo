@@ -340,4 +340,73 @@ public class FsCoreTests : IDisposable
         Assert.Equal(payload.Length, new FileInfo(target).Length);
         Assert.Equal(payload, File.ReadAllBytes(target));
     }
+
+    // ---------------------------------------------------------------
+    // Disk size verification (issue #12: -c verifies the PHYSICAL file
+    // on disk against the decoded byte count inside the tool itself)
+    // ---------------------------------------------------------------
+
+    [Fact]
+    public void VerifyWrittenSize_MatchingSize_Passes()
+    {
+        string target = Path.Combine(_testDir, "vok.txt");
+        byte[] data = "payload"u8.ToArray();
+        File.WriteAllBytes(target, data);
+
+        SafeFileWriter.VerifyWrittenSize(target, data.Length); // no throw
+    }
+
+    [Fact]
+    public void VerifyWrittenSize_TruncatedDisk_ThrowsWithBothCounts()
+    {
+        // The corruption signature of issue #10/#12: fewer bytes on disk
+        // than were decoded. The error message must contain both numbers.
+        string target = Path.Combine(_testDir, "vtrunc.txt");
+        File.WriteAllBytes(target, "12345"u8.ToArray());
+
+        var ex = Assert.Throws<InvalidOperationException>(
+            () => SafeFileWriter.VerifyWrittenSize(target, expectedBytes: 44897));
+
+        Assert.Contains("44897", ex.Message);
+        Assert.Contains("5", ex.Message);
+        Assert.Contains("disk verification failed", ex.Message);
+    }
+
+    [Fact]
+    public void VerifyWrittenSize_LargerOnDisk_ThrowsWithBothCounts()
+    {
+        // The +6004-byte shape from the PosTerminal session: MORE bytes on
+        // disk than decoded must be caught just as hard.
+        string target = Path.Combine(_testDir, "vlarge.txt");
+        File.WriteAllBytes(target, new byte[6004]);
+
+        var ex = Assert.Throws<InvalidOperationException>(
+            () => SafeFileWriter.VerifyWrittenSize(target, expectedBytes: 44897));
+
+        Assert.Contains("6004", ex.Message);
+        Assert.Contains("44897", ex.Message);
+    }
+
+    [Fact]
+    public void VerifyWrittenSize_RunInsideWriteVerified_TargetOnDiskMatchesPayload()
+    {
+        // The disk check runs as the final layer of WriteVerified: after a
+        // normal write the physical file equals the payload exactly.
+        string target = Path.Combine(_testDir, "vwrite.txt");
+        byte[] payload = new byte[44897];
+        new Random(7).NextBytes(payload);
+
+        SafeFileWriter.WriteVerified(target, payload, makeBackup: false);
+
+        Assert.Equal(44897, new FileInfo(target).Length);
+    }
+
+    [Fact]
+    public void VerifyWrittenSize_MissingFile_Throws()
+    {
+        string target = Path.Combine(_testDir, "vmissing.txt");
+
+        Assert.Throws<FileNotFoundException>(
+            () => SafeFileWriter.VerifyWrittenSize(target, expectedBytes: 10));
+    }
 }

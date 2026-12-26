@@ -17,7 +17,7 @@ as base64, and `fs` decodes it onto disk.
 | `-f <file>` | Target file, optionally with subfolders relative to the location of `fs.exe`. Rooted paths and escapes above the exe's folder are rejected. |
 | `-d <base64>` | Decode the base64 data and write it to the file in one shot. Can be combined with `-b` (backup of the previous version first) and `-n` (dry-run). |
 | `-p <base64-chunk>` | Append a base64 chunk (a multiple of 4 characters) to the staging file `<file>.part`; for data that does not fit on a single command line (cmd limit of roughly 8191 characters). **A `-p` series is refused when a staging buffer already exists** (issue #10: silent appends onto a stale buffer corrupt the target); clear it first with `-r`. |
-| `-c` | Commit: decode the staging file, write the result to the target file and remove the staging file. If the staged data is not valid base64, the staging file is left intact; use `-r` to reset it. Can be combined with `-b` and `-n`. |
+| `-c` | Commit: decode the staging file, write the result to the target file and remove the staging file. If the staged data is not valid base64, the staging file is left intact; use `-r` to reset it. Can be combined with `-b` and `-n`. The physical target size on disk is verified against the decoded byte count inside the tool itself (issue #12); a mismatch aborts with exit code 1 and both numbers in the message. |
 | `-r` | Reset: remove the staging file so you can start over. |
 | `-x` | Delete the file; the move goes to the Windows recycle bin. Combining `-x` with `-b` is rejected. Supports `-n`. |
 | `-s` | Status: report the Gandalf backup situation for the file (how many backups, their names) **and the staging situation** (characters buffered in `<file>.part`) without changing anything. Same backup report as `-n -b` but always permitted. |
@@ -27,7 +27,9 @@ as base64, and `fs` decodes it onto disk.
 Every write is verified and atomic: the decoded data is first written to a
 temporary `<file>.tmp`, verified there, and then moved into place — a crash
 can never leave a half-written target file, and the target must contain
-exactly as many bytes as were decoded; otherwise an error is reported.
+exactly as many bytes as were decoded; otherwise an error is reported. The
+physical size of the target on disk is checked again after the move, so a
+silent truncation or duplication on disk aborts the command (issue #12).
 
 ### Building
 
@@ -41,8 +43,8 @@ Produces a self-contained single-file `fs.exe` for win-x64 (dotnet 10).
 
 The core logic of `fs` is covered by unit tests in `Tools/Filesystem.Tests`
 (xUnit). The testable internals (`DecodeBase64`, `ValidateChunk`,
-`WriteVerified`, `MakeBackup`, `GetBackupStatus`) are exposed to the test
-project via `InternalsVisibleTo`.
+`WriteVerified`, `MakeBackup`, `GetBackupStatus`, `VerifyWrittenSize`) are
+exposed to the test project via `InternalsVisibleTo`.
 
 ```
 dotnet test Tools/Filesystem.Tests
