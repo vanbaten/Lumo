@@ -4,7 +4,7 @@ namespace Filesystem;
 /// Console tool for writing base64-encoded data to files.
 ///
 /// Usage:
-///   fs -f <filename> -d <base64-data> [-b] [-n]
+///   fs -f <filename> -d <base64-data> [-n]
 ///       Write the decoded base64-data to the file in one shot.
 ///       Payloads above 30000 characters are refused with a pointer to
 ///       the -p/-c chunking route (issue #11); the underlying Windows
@@ -24,50 +24,50 @@ namespace Filesystem;
 ///       buffers is the -s status flag and the disk size verification
 ///       of every write.
 ///
-///   fs -f <filename> -c [-b] [-n]
+///   fs -f <filename> -c [-n]
 ///       Commit: decode the staging file, write the result to the
-///       target file (with the Gandalf backup cycle) and remove the
-///       staging file.
+///       target file and remove the staging file.
 ///
 ///   fs -f <filename> -r
 ///       Reset: remove the staging file so you can start over.
 ///
 ///   fs -f <filename> -x [-n]
 ///       Delete: move the file to the Windows recycle bin.
-///       Combining -x with -b is rejected.
 ///
 ///   fs -f <filename> -s
 ///       Status: report the Gandalf backup situation for the file
 ///       (how many backups, their names) AND the current staging
 ///       situation (bytes buffered in <filename>.part), without
-///       changing anything. Same backup output as -n -b but always
-///       permitted.
+///       changing anything.
 ///
 /// -f : the target file. A RELATIVE name resolves against the folder
 ///      of the executable (NOT the current working directory). An
 ///      ABSOLUTE path is accepted when it lies below the executable's
 ///      own folder (issue #9); absolute paths above or outside it are
 ///      rejected, as are ".." escapes and sibling folders that merely
-///      share a prefix. -b, -p/-c, -x and -n work unchanged with both
-///      forms.
+///      share a prefix.
 ///
-/// -b : optional Gandalf backup. Valid with -d and -c.
-///      With -b the tool follows the Gandalf backup strategy:
+/// Automatic Gandalf backup (issue #21): the caller no longer chooses.
+/// Whenever fs.exe REPLACES an existing target file (-d or -c), the
+/// previous version is backed up first, following the Gandalf backup
+/// strategy:
 ///   1. Older versions of a file are kept in a subfolder named "backup"
 ///      next to the file being written.
 ///   2. A backup is a copy of the previous version, made BEFORE the
-///      original is overwritten or deleted.
+///      original is overwritten.
 ///   3. Each backup gets the name of the original with a timestamp
 ///      postfix yyyy-MM-dd_HHmm placed before the file extension.
 ///   4. At most 3 older versions are kept per file; the oldest one is
 ///      removed as soon as a new backup is added.
+/// A NEW file is written without a backup (there is no previous
+/// version). Passing -b is refused with a hint that backups are
+/// automatic now.
 ///
 /// -n : dry-run. Valid with -d, -c and -x. Reports what would happen
 ///      (bytes to write, backup that would be made, delete mode)
-///      without writing, backing up or deleting anything.
-///      With -n -b on an EXISTING file the dry-run additionally prints
-///      the current backup status (how many older versions, their
-///      names) without making a backup or writing anything.
+///      without writing, backing up or deleting anything. On an
+///      EXISTING file the dry-run additionally prints the current
+///      backup status (how many older versions, their names).
 ///
 /// Writes are atomic: the payload is first written to a temporary
 /// file <filename>.tmp and verified there, then moved into place, so
@@ -83,7 +83,6 @@ public static class Program
         bool commit = false;
         bool reset = false;
         bool delete = false;
-        bool makeBackup = false;
         bool dryRun = false;
         bool status = false;
         bool overwriteStaging = false;
@@ -132,8 +131,12 @@ public static class Program
                     break;
 
                 case "-b":
-                    makeBackup = true;
-                    break;
+                    // Issue #21: the Gandalf backup is applied automatically
+                    // on every replace of an existing file; the caller no
+                    // longer opts in. Refused loudly, not silently ignored,
+                    // so an accidental -b surfaces instead of hiding.
+                    Console.Error.WriteLine("Error: -b is no longer valid; the Gandalf backup is applied automatically when an existing file is replaced.");
+                    return 1;
 
                 case "-n":
                     dryRun = true;
@@ -174,13 +177,6 @@ public static class Program
             return 1;
         }
 
-        // -b is only valid with -d, -c and -n. Status is read-only.
-        if (makeBackup && (status || reset || chunkData is not null))
-        {
-            Console.Error.WriteLine("Error: -b is only valid with -d, -c and -n.");
-            return 1;
-        }
-
         // -o exists only to start a fresh staging series (issue #10).
         if (overwriteStaging && chunkData is null)
         {
@@ -200,7 +196,7 @@ public static class Program
 
         try
         {
-            return Run(fileName, base64Data, chunkData, commit, makeBackup, reset, delete, dryRun, status, overwriteStaging);
+            return Run(fileName, base64Data, chunkData, commit, reset, delete, dryRun, status, overwriteStaging);
         }
         catch (Exception ex)
         {
@@ -212,20 +208,19 @@ public static class Program
     private static void PrintUsage()
     {
         Console.Error.WriteLine("Usage:");
-        Console.Error.WriteLine("  fs -f <filename> -d <base64-data> [-b] [-n]   write file in one shot");
-        Console.Error.WriteLine("  fs -f <filename> -o -p <base64-chunk>         clear staging buffer, then append chunk (fresh series)");
-        Console.Error.WriteLine("  fs -f <filename> -p <base64-chunk>            append chunk to staging file");
-        Console.Error.WriteLine("  fs -f <filename> -c [-b] [-n]                 commit staging file to target");
-        Console.Error.WriteLine("  -b                                            optional Gandalf backup (with -d, -c, -n)");
-        Console.Error.WriteLine("  -n                                            dry-run: report without acting (with -d, -c, -x)");
-        Console.Error.WriteLine("  -n -b                                         dry-run with current backup status report (existing file)");
-        Console.Error.WriteLine("  fs -f <filename> -s                           backup and staging status report (no action)");
-        Console.Error.WriteLine("  fs -f <filename> -r                           reset (remove) staging file");
-        Console.Error.WriteLine("  fs -f <filename> -x [-n]                   delete file (moves to the recycle bin)");
+        Console.Error.WriteLine("  fs -f <filename> -d <base64-data> [-n]   write file in one shot");
+        Console.Error.WriteLine("  fs -f <filename> -o -p <base64-chunk>    clear staging buffer, then append chunk (fresh series)");
+        Console.Error.WriteLine("  fs -f <filename> -p <base64-chunk>       append chunk to staging file");
+        Console.Error.WriteLine("  fs -f <filename> -c [-n]                 commit staging file to target");
+        Console.Error.WriteLine("  -n                                       dry-run: report without acting (with -d, -c, -x)");
+        Console.Error.WriteLine("  fs -f <filename> -s                      backup and staging status report (no action)");
+        Console.Error.WriteLine("  fs -f <filename> -r                      reset (remove) staging file");
+        Console.Error.WriteLine("  fs -f <filename> -x [-n]                 delete file (moves to the recycle bin)");
+        Console.Error.WriteLine("  Note: the Gandalf backup runs automatically when an existing file is replaced (issue #21).");
     }
 
     private static int Run(string fileName, string? base64Data, string? chunkData, bool commit,
-                           bool makeBackup, bool reset, bool delete, bool dryRun, bool status,
+                           bool reset, bool delete, bool dryRun, bool status,
                            bool overwriteStaging)
     {
         // Resolution and containment validation live in TargetPathResolver
@@ -248,19 +243,13 @@ public static class Program
 
             if (dryRun)
             {
-                ReportDryRun(fullPath, data.Length, makeBackup, delete: false);
+                ReportDryRun(fullPath, data.Length, delete: false);
                 return 0;
             }
 
-            SafeFileWriter.WriteVerified(fullPath, data, makeBackup);
+            SafeFileWriter.WriteVerified(fullPath, data);
             Console.WriteLine($"OK: wrote {data.Length} bytes.");
             return 0;
-        }
-
-        if (delete && makeBackup)
-        {
-            Console.Error.WriteLine("Error: -x combined with -b is not allowed; deletes always go to the recycle bin.");
-            return 1;
         }
 
         if (delete)
@@ -273,7 +262,7 @@ public static class Program
 
             if (dryRun)
             {
-                ReportDryRun(fullPath, dataLength: null, makeBackup, delete: true);
+                ReportDryRun(fullPath, dataLength: null, delete: true);
                 return 0;
             }
 
@@ -341,11 +330,11 @@ public static class Program
 
         if (dryRun)
         {
-            ReportDryRun(fullPath, payload.Length, makeBackup, delete: false);
+            ReportDryRun(fullPath, payload.Length, delete: false);
             return 0;
         }
 
-        SafeFileWriter.WriteVerified(fullPath, payload, makeBackup);
+        SafeFileWriter.WriteVerified(fullPath, payload);
         File.Delete(stagingPath);
         Console.WriteLine($"OK: wrote {payload.Length} bytes (staging removed).");
         return 0;
@@ -355,7 +344,7 @@ public static class Program
     /// Prints the Gandalf backup situation for a target file: whether the
     /// file exists, how many backups it has and their names, plus the
     /// current staging situation (bytes buffered in <filename>.part).
-    /// Read-only; changes nothing. Shared by -s and the -n -b dry-run.
+    /// Read-only; changes nothing. Shared by -s and the dry-run.
     /// </summary>
     private static void ReportBackupStatus(string fullPath)
     {
@@ -380,11 +369,12 @@ public static class Program
     }
 
     /// <summary>
-    /// Dry-run report for -d, -c and -x. With -n -b on an existing target
-    /// (issue #8) the current backup status is printed too, so the
-    /// administrator sees the backup situation without any action taken.
+    /// Dry-run report for -d, -c and -x. On an existing target the
+    /// implicit backup (issue #21) and the current backup status are
+    /// printed too, so the administrator sees what would happen without
+    /// any action taken.
     /// </summary>
-    private static void ReportDryRun(string fullPath, long? dataLength, bool makeBackup, bool delete)
+    private static void ReportDryRun(string fullPath, long? dataLength, bool delete)
     {
         Console.WriteLine($"Dry-run: target {fullPath}");
 
@@ -394,12 +384,13 @@ public static class Program
         }
         else if (dataLength is long length)
         {
-            string backupNote = new FileInfo(fullPath).Exists && makeBackup
+            bool exists = new FileInfo(fullPath).Exists;
+            string backupNote = exists
                 ? " (previous version would be backed up in the backup subfolder first)"
                 : "";
             Console.WriteLine($"Dry-run: {length} bytes would be written{backupNote}.");
 
-            if (makeBackup && new FileInfo(fullPath).Exists)
+            if (exists)
             {
                 List<FileInfo> backups = BackupCycle.GetBackupStatus(new FileInfo(fullPath));
                 Console.WriteLine($"Dry-run: current backup status: {backups.Count} backup(s) present.");
