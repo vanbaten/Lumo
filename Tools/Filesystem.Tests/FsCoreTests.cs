@@ -97,7 +97,7 @@ public class FsCoreTests : IDisposable
         string target = Path.Combine(_testDir, "new.txt");
         byte[] data = "payload"u8.ToArray();
 
-        SafeFileWriter.WriteVerified(target, data, makeBackup: false);
+        SafeFileWriter.WriteVerified(target, data);
 
         Assert.True(File.Exists(target));
         Assert.Equal(data.Length, new FileInfo(target).Length);
@@ -111,7 +111,7 @@ public class FsCoreTests : IDisposable
         File.WriteAllBytes(target, "old content that is longer than the new one"u8.ToArray());
         byte[] data = "new"u8.ToArray();
 
-        SafeFileWriter.WriteVerified(target, data, makeBackup: false);
+        SafeFileWriter.WriteVerified(target, data);
 
         Assert.Equal(data, File.ReadAllBytes(target));
     }
@@ -121,7 +121,7 @@ public class FsCoreTests : IDisposable
     {
         string target = Path.Combine(_testDir, "notemp.txt");
 
-        SafeFileWriter.WriteVerified(target, "data"u8.ToArray(), makeBackup: false);
+        SafeFileWriter.WriteVerified(target, "data"u8.ToArray());
 
         Assert.False(File.Exists(target + ".tmp"));
     }
@@ -132,7 +132,7 @@ public class FsCoreTests : IDisposable
         string target = Path.Combine(_testDir, "backed.txt");
         File.WriteAllBytes(target, "v1"u8.ToArray());
 
-        SafeFileWriter.WriteVerified(target, "v2"u8.ToArray(), makeBackup: true);
+        SafeFileWriter.WriteVerified(target, "v2"u8.ToArray());
 
         string backupDir = Path.Combine(_testDir, "backup");
         Assert.True(Directory.Exists(backupDir));
@@ -144,13 +144,32 @@ public class FsCoreTests : IDisposable
     }
 
     [Fact]
-    public void WriteVerified_NoBackupFlag_NoBackupMade()
+    public void WriteVerified_ExistingFile_IsAutomaticallyBackedUp()
     {
         string target = Path.Combine(_testDir, "nobackup.txt");
         File.WriteAllBytes(target, "v1"u8.ToArray());
 
-        SafeFileWriter.WriteVerified(target, "v2"u8.ToArray(), makeBackup: false);
+        SafeFileWriter.WriteVerified(target, "v2"u8.ToArray());
 
+        // Issue #21: the backup runs AUTOMATICALLY when an existing file
+        // is replaced â€” the caller no longer chooses. So an overwrite of
+        // an existing file DOES produce a backup now.
+        string backupDir = Path.Combine(_testDir, "backup");
+        Assert.True(Directory.Exists(backupDir));
+        var backups = Directory.GetFiles(backupDir, "nobackup_*");
+        Assert.Single(backups);
+        Assert.Equal("v1"u8.ToArray(), File.ReadAllBytes(backups[0]));
+    }
+
+    [Fact]
+    public void WriteVerified_NewFile_NoBackupBecauseNoPreviousVersion()
+    {
+        // First creation of a file has no previous version to back up.
+        string target = Path.Combine(_testDir, "brandnew.txt");
+
+        SafeFileWriter.WriteVerified(target, "v1"u8.ToArray());
+
+        Assert.True(File.Exists(target));
         Assert.False(Directory.Exists(Path.Combine(_testDir, "backup")));
     }
 
@@ -336,7 +355,7 @@ public class FsCoreTests : IDisposable
         byte[] payload = new byte[5600];
         new Random(42).NextBytes(payload);
 
-        SafeFileWriter.WriteVerified(target, payload, makeBackup: false);
+        SafeFileWriter.WriteVerified(target, payload);
 
         Assert.Equal(payload.Length, new FileInfo(target).Length);
         Assert.Equal(payload, File.ReadAllBytes(target));
@@ -397,7 +416,7 @@ public class FsCoreTests : IDisposable
         byte[] payload = new byte[44897];
         new Random(7).NextBytes(payload);
 
-        SafeFileWriter.WriteVerified(target, payload, makeBackup: false);
+        SafeFileWriter.WriteVerified(target, payload);
 
         Assert.Equal(44897, new FileInfo(target).Length);
     }

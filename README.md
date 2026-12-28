@@ -1,6 +1,5 @@
 # lumo
 
-
 Utility programs for Lumo: small tools that support working with Lumo on the
 local file system.
 
@@ -15,15 +14,31 @@ as base64, and `fs` decodes it onto disk.
 | Parameter | Purpose |
 |-----------|---------|
 | `-f <file>` | Target file. A relative name resolves against the location of `fs.exe` (not the working directory). **An absolute path is accepted when it lies below the exe's own folder** (issue #9); escapes above it and sibling folders that merely share a prefix are rejected. |
-| `-d <base64>` | Decode the base64 data and write it to the file in one shot. Can be combined with `-b` (backup of the previous version first) and `-n` (dry-run). **Payloads above 30000 characters are refused** (issue #11): the Windows command line itself fails around 32k with an opaque WinError 206 before `fs.exe` even starts, so near that ceiling the `-p`/`-c` route is the correct answer. |
+| `-d <base64>` | Decode the base64 data and write it to the file in one shot. Can be combined with `-n` (dry-run). **Payloads above 30000 characters are refused** (issue #11): the Windows command line itself fails around 32k with an opaque WinError 206 before `fs.exe` even starts, so near that ceiling the `-p`/`-c` route is the correct answer. |
 | `-o -p <base64-chunk>` | **Fresh staging series**: delete any existing staging buffer `<file>.part`, then append this chunk. Use as the FIRST chunk of a series, after a broken series, or whenever `-s` shows a stale buffer. `-o` is only valid with `-p`. |
 | `-p <base64-chunk>` | Append a base64 chunk (a multiple of 4 characters) to the staging file `<file>.part`; for data that does not fit on a single command line (cmd limit of roughly 8191 characters). |
-| `-c` | Commit: decode the staging file, write the result to the target file and remove the staging file. If the staged data is not valid base64, the staging file is left intact; use `-r` to reset it. Can be combined with `-b` and `-n`. The physical target size on disk is verified against the decoded byte count inside the tool itself (issue #12); a mismatch aborts with exit code 1 and both numbers in the message. |
+| `-c` | Commit: decode the staging file, write the result to the target file and remove the staging file. If the staged data is not valid base64, the staging file is left intact; use `-r` to reset it. Can be combined with `-n`. The physical target size on disk is verified against the decoded byte count inside the tool itself (issue #12); a mismatch aborts with exit code 1 and both numbers in the message. |
 | `-r` | Reset: remove the staging file so you can start over. |
-| `-x` | Delete the file; the move goes to the Windows recycle bin. Combining `-x` with `-b` is rejected. Supports `-n`. |
-| `-s` | Status: report the Gandalf backup situation for the file (how many backups, their names) **and the staging situation** (characters buffered in `<file>.part`) without changing anything. Same backup report as `-n -b` but always permitted. |
-| `-b` | Optional flag with `-d`, `-c` and `-n`: first follow the Gandalf backup cycle (backup in the `backup` subfolder with postfix `yyyy-MM-dd_HHmm`, at most 3 older versions, oldest removed first). With `-n -b` on an existing file the dry-run additionally reports the current backup status instead of changing anything. |
-| `-n` | Dry-run with `-d`, `-c` and `-x`: reports what would happen (bytes to write, backup that would be made, delete mode) without writing, backing up or deleting anything. Useful for announcing actions to the administrator beforehand. |
+| `-x` | Delete the file; the move goes to the Windows recycle bin. Supports `-n`. |
+| `-s` | Status: report the Gandalf backup situation for the file (how many backups, their names) **and the staging situation** (characters buffered in `<file>.part`) without changing anything. |
+| `-n` | Dry-run with `-d`, `-c` and `-x`: reports what would happen (bytes to write, backup that would be made, delete mode) without writing, backing up or deleting anything. Useful for announcing actions to the administrator beforehand. On an existing target it also prints the current backup status. |
+
+### Automatic Gandalf backup (issue #21)
+
+**fs.exe follows the Gandalf backup strategy itself.** The caller no longer
+chooses whether a backup is made: passing `-b` is refused with a hint that
+backups are automatic now.
+
+- Whenever `fs.exe` REPLACES an existing target file (via `-d` or `-c`), the
+  previous version is backed up first — automatically, without any flag.
+- A NEW file is written without a backup (there is no previous version).
+- Older versions are kept in a `backup` subfolder next to the file being
+  written, with the original name plus timestamp postfix `yyyy-MM-dd_HHmm`
+  before the extension.
+- At most 3 older versions are kept per file; the oldest one is recycled as
+  soon as a new backup is added.
+- The caller never needs to think about backups: every write to an existing
+  document is protected by design.
 
 Every write is verified and atomic: the decoded data is first written to a
 temporary `<file>.tmp`, verified there, and then moved into place — a crash

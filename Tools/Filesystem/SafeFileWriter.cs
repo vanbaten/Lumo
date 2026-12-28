@@ -2,20 +2,22 @@ namespace Filesystem;
 
 /// <summary>
 /// Atomic file writing: the payload is first written to a temporary
-/// file, verified there, and then moved into place. Uses the Gandalf
-/// backup cycle when requested, before the target is replaced. After
-/// the move the physical target size is verified against the expected
-/// byte count (issue #12), so a silent truncation on disk can never
-/// pass unnoticed.
+/// file, verified there, and then moved into place. Follows the Gandalf
+/// backup cycle automatically (issue #21) when the target already
+/// exists: the previous version is backed up before the replacement.
+/// After the move the physical target size is verified against the
+/// expected byte count (issue #12), so a silent truncation on disk can
+/// never pass unnoticed.
 /// </summary>
 internal static class SafeFileWriter
 {
     /// <summary>
     /// Writes the payload atomically: first to a temporary file, verified
-    /// there, then moved into place. Uses the Gandalf backup cycle when
-    /// requested, before the target is replaced.
+    /// there, then moved into place. Follows the Gandalf backup cycle
+    /// implicitly (issue #21: the caller no longer chooses): when the
+    /// target already exists, the previous version is backed up first.
     /// </summary>
-    internal static void WriteVerified(string fullPath, byte[] data, bool makeBackup)
+    internal static void WriteVerified(string fullPath, byte[] data)
     {
         FileInfo targetFile = new(fullPath);
         DirectoryInfo targetDir = targetFile.Directory!;
@@ -25,7 +27,7 @@ internal static class SafeFileWriter
             targetDir.Create();
         }
 
-        if (targetFile.Exists && makeBackup)
+        if (targetFile.Exists)
         {
             BackupCycle.MakeBackup(targetFile);
         }
